@@ -1,0 +1,159 @@
+"""Net worth and value history from sparse dated values. Pure functions, no I/O.
+
+Every account (and holding) has values on the days they were observed: a Plaid
+sync, a manual valuation. Between observations the last value carries forward;
+before the first one the account counts as 0; after an account is closed it
+counts as 0. Liabilities count negative.
+"""
+from datetime import date, timedelta
+
+GRANULARITIES = ('daily', 'weekly', 'monthly', 'annual')
+
+
+def days_between(start, end):
+    n = (end - start).days
+    return [start + timedelta(days=i) for i in range(n + 1)]
+
+
+def carry_forward(observations, days, closed_at=None):
+    """observations: [(day, value)] sorted by day. Returns one value per day."""
+    out, i, current = [], 0, 0.0
+    for d in days:
+        while i < len(observations) and observations[i][0] <= d:
+            current = float(observations[i][1])
+            i += 1
+        out.append(0.0 if closed_at and d > closed_at else current)
+    return out
+
+
+def grouped_daily(entities, observations, days, key):
+    """Sum carry-forward series per group.
+
+    entities: {id: {'sign': 1|-1, 'closed_at': date|None, ...}}
+    observations: {id: [(day, value)]} sorted by day
+    key: entity dict -> group name
+    Returns {group: [value per day]}.
+    """
+    groups = {}
+    for eid, ent in entities.items():
+        series = carry_forward(observations.get(eid, []), days, ent.get('closed_at'))
+        sign = ent.get('sign', 1)
+        target = groups.setdefault(key(ent), [0.0] * len(days))
+        for i, v in enumerate(series):
+            target[i] += sign * v
+    return {g: [round(v, 2) for v in vals] for g, vals in groups.items()}
+
+
+def period_key(d, granularity):
+    if granularity == 'daily':
+        return d.isoformat()
+    if granularity == 'weekly':
+        monday = d - timedelta(days=d.weekday())
+        return monday.isoformat()
+    if granularity == 'monthly':
+        return f'{d.year:04d}-{d.month:02d}'
+    return f'{d.year:04d}'
+
+
+def resample_index(days, granularity):
+    """Indexes into `days` of the last day of each period (the period's closing value)."""
+    picks, last_key = [], None
+    for i, d in enumerate(days):
+        k = period_key(d, granularity)
+        if k != last_key:
+            picks.append(i)
+            last_key = k
+        else:
+            picks[-1] = i
+    return picks
+
+
+def with_changes(values):
+    """[(value)] -> [(change, pct)] relative to the previous point."""
+    out, prev = [], None
+    for v in values:
+        if prev is None:
+            out.append((None, None))
+        else:
+            change = round(v - prev, 2)
+            out.append((change, None if not prev else round(change / abs(prev) * 100, 2)))
+        prev = v
+    return out
+
+
+def first_day(observations):
+    days = [obs[0][0] for obs in observations.values() if obs]
+    return min(days) if days else None
+
+
+def range_start(preset, today, earliest):
+    """Start date for a range preset: 1M 3M 6M YTD 1Y 3Y 5Y ALL."""
+    preset = (preset or 'ALL').upper()
+    months = {'1M': 1, '3M': 3, '6M': 6, '1Y': 12, '3Y': 36, '5Y': 60}
+    if preset == 'YTD':
+        start = date(today.year, 1, 1)
+    elif preset in months:
+        m = today.month - months[preset]
+        y = today.year + (m - 1) // 12
+        m = (m - 1) % 12 + 1
+        start = date(y, m, min(today.day, 28))
+    else:
+        start = earliest or today
+    if earliest and start < earliest:
+        start = earliest
+    return min(start, today)
+
+
+def flows_by_period(days, totals, flows, granularity, opened=None):
+    """Split each period's change in value into net deposits, accounts added or
+    closed, and market movement (the rest).
+
+    totals: net worth per day (aligned with days); flows: {day: net deposit};
+    opened: {day: value of accounts that appeared (or, negative, closed)}.
+    Returns [{period, start, end, change, deposits, accounts, market}].
+    """
+    opened = opened or {}
+    picks = resample_index(days, granularity)
+    out, prev_idx = [], None
+    for idx in picks:
+        key = period_key(days[idx], granularity)
+        lo = 1 if prev_idx is None else prev_idx + 1
+        start_value = totals[0] if prev_idx is None else totals[prev_idx]
+        end_value = totals[idx]
+        deposits = round(sum(flows.get(days[j], 0.0) for j in range(lo, idx + 1)), 2)
+        added = round(sum(opened.get(days[j], 0.0) for j in range(lo, idx + 1)), 2)
+        change = round(end_value - start_value, 2)
+        out.append({'period': key, 'start': round(start_value, 2), 'end': round(end_value, 2),
+                    'change': change, 'deposits': deposits, 'accounts': added,
+                    'market': round(change - deposits - added, 2)})
+        prev_idx = idx
+    return out
+
+
+def snapshot_series(snapshots, days):
+    """Values from whole-position snapshots: on each day, the latest snapshot on
+    or before it (a position missing from that snapshot was sold: 0).
+
+    snapshots: {day: {key: value}}. Returns {key: [value per day]}.
+    """
+    snap_days = sorted(snapshots)
+    keys = sorted({k for snap in snapshots.values() for k in snap}, key=str)
+    out = {k: [0.0] * len(days) for k in keys}
+    j, current = 0, None
+    for i, d in enumerate(days):
+        while j < len(snap_days) and snap_days[j] <= d:
+            current = snapshots[snap_days[j]]
+            j += 1
+        if current:
+            for k, v in current.items():
+                out[k][i] = float(v)
+    return out
+
+
+def latest_snapshot(snapshots, d):
+    """The latest snapshot on or before d, or None."""
+    best = None
+    for day in snapshots:
+        if day <= d and (best is None or day > best):
+            best = day
+    return None if best is None else snapshots[best]

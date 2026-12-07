@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portfolio</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --surface-2: #f3f3f3;
+  --ink: #191919; --ink-2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --border: rgba(11,11,11,0.10); --accent: #257de0;
+  --up: #006c10; --down: #dc3c3d;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --s-other: #9c9c9c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --surface-2: #222222;
+    --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
+    --border: rgba(255,255,255,0.10); --accent: #338ced;
+    --up: #53c556; --down: #eb6263;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-other: #6b6b6b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+header { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); }
+.bar { max-width: 1280px; margin: 0 auto; display: flex; align-items: center; gap: 24px; padding: 0 20px; height: 56px; }
+.brand { font-weight: 700; font-size: 16px; }
+nav { display: flex; gap: 4px; overflow-x: auto; }
+nav a { color: var(--ink-2); padding: 8px 12px; border-radius: 8px; white-space: nowrap; }
+nav a.on { color: var(--ink); background: var(--surface-2); font-weight: 600; }
+nav a:hover { text-decoration: none; color: var(--ink); }
+.spacer { flex: 1; }
+main { max-width: 1280px; margin: 0 auto; padding: 24px 20px 64px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 0 0 12px; }
+.sub { color: var(--ink-2); }
+.grid { display: grid; gap: 16px; }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.g3 { grid-template-columns: 2fr 1fr; }
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .g2, .g3 { grid-template-columns: minmax(0, 1fr); } .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { #who { display: none; } .hero .big { font-size: 32px; } .bar { gap: 12px; } }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; min-width: 0; }
+.card-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.card-head h2 { margin: 0; }
+.chart { position: relative; height: 300px; }
+.chart.tall { height: 380px; }
+.chart.short { height: 220px; }
+.hero { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; margin-bottom: 20px; }
+.hero .label { color: var(--ink-2); font-size: 13px; }
+.hero .big { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 13px; }
+.chip b { font-weight: 600; color: var(--ink-2); margin-right: 4px; }
+.tile .label { color: var(--ink-2); font-size: 13px; }
+.tile .value { font-size: 22px; font-weight: 650; margin-top: 2px; }
+.tile .note { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.up { color: var(--up); } .down { color: var(--down); }
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 8px; padding: 2px; }
+.seg button { border: 0; background: none; color: var(--ink-2); padding: 5px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
+.seg button.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+select, input, textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 8px; }
+.btn { font: inherit; border: 1px solid var(--border); background: var(--surface); color: var(--ink); padding: 6px 12px;
+  border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.danger { color: var(--down); }
+.btn:disabled { opacity: .5; cursor: default; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; color: var(--ink-2); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+td { padding: 8px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+th.n, td.n { text-align: right; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--surface-2); }
+.scroll { overflow-x: auto; }
+.muted { color: var(--ink-2); }
+.small { font-size: 12px; }
+.tick { font-weight: 600; }
+.pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.pill.warn { background: #fbb31533; color: var(--ink); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink-2); margin-top: 10px; }
+.alloc-row { display: grid; grid-template-columns: 1fr auto 52px; gap: 4px 10px; align-items: center; padding: 6px 0; }
+.alloc-row .track { grid-column: 1 / -1; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.alloc-row .fill { height: 100%; border-radius: 0 4px 4px 0; }
+.weight { display: inline-block; height: 6px; background: var(--accent); border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 6px; }
+.banner { background: #fbb31522; border: 1px solid #fbb31566; border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
+.empty { text-align: center; padding: 48px 16px; color: var(--ink-2); }
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.group-title { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); display: flex; justify-content: space-between; }
+dialog { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--ink); padding: 20px; width: min(440px, 92vw); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog h2 { margin-bottom: 14px; }
+.form { display: grid; gap: 10px; }
+.form label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.form .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--page);
+  padding: 10px 16px; border-radius: 10px; z-index: 100; max-width: 90vw; }
+.back { display: inline-block; margin-bottom: 10px; color: var(--ink-2); }
+svg.spark { display: block; }
+.table-toggle { margin-left: auto; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand">Portfolio</div>
+    <nav id="nav">
+      <a href="#/" data-v="overview">Portfolio</a>
+      <a href="#/networth" data-v="networth">Net worth</a>
+      <a href="#/accounts" data-v="accounts">Accounts</a>
+      <a href="#/assets" data-v="assets">Assets</a>
+      <a href="#/activity" data-v="activity">Activity</a>
+      <a href="#/connections" data-v="connections">Connections</a>
+    </nav>
+    <div class="spacer"></div>
+    <span id="who" class="small muted"></span>
+  </div>
+</header>
+<main id="main"><div class="empty">Loading…</div></main>
+<div id="dialogs"></div>
+
+<script>
+'use strict';
+// ── Basics ────────────────────────────────────────────────────────────────────
+const $ = (s, el = document) => el.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const SERIES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
+const CLASS_ORDER = ['Stocks', 'Funds', 'Bonds', 'Cash', 'Crypto', 'Options', 'Real estate', 'Private', 'Other'];
+const classColor = c => c === 'Other' || CLASS_ORDER.indexOf(c) < 0 ? css('--s-other') : css(SERIES[CLASS_ORDER.indexOf(c)]);
+let ME = null;
+
+async function api(path, opts = {}) {
+  const init = {...opts, headers: {...(opts.headers || {})}};
+  if (init.body !== undefined && typeof init.body !== 'string') {
+    init.body = JSON.stringify(init.body);
+    init.headers['Content-Type'] = 'application/json';
+  }
+  if (init.method && init.method !== 'GET') init.headers['X-Portfolio'] = '1';
+  const r = await fetch(path, init);
+  if (r.status === 401) { location.href = '/auth/login'; throw new Error('Signing in…'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : (data.detail?.[0]?.msg || `Request failed (${r.status})`));
+  return data;
+}
+function toast(msg) {
+  const el = document.createElement('div');
+  el.className = 'toast'; el.textContent = msg;
+  document.body.appendChild(el); setTimeout(() => el.remove(), 3500);
+}
+const fmtMoney = (v, d = 0) => v == null ? '—' : (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+const fmtCompact = v => {
+  if (v == null) return '—';
+  const a = Math.abs(v), s = v < 0 ? '−' : '';
+  if (a >= 1e6) return `${s}$${(a / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M`;
+  if (a >= 1e3) return `${s}$${(a / 1e3).toFixed(a >= 1e5 ? 0 : 1)}K`;
+  return `${s}$${a.toFixed(0)}`;
+};
+const fmtPct = (v, d = 2) => v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}%`;
+const fmtQty = v => v == null ? '—' : Number(v).toLocaleString('en-US', {maximumFractionDigits: 4});
+function delta(v, pct, money = true) {
+  if (v == null) return '<span class="muted">—</span>';
+  const cls = v > 0 ? 'up' : v < 0 ? 'down' : 'muted';
+  const arrow = v > 0 ? '▲' : v < 0 ? '▼' : '';
+  const amount = money ? fmtMoney(Math.abs(v)) : Math.abs(v).toFixed(2);
+  return `<span class="${cls}">${arrow} ${amount}${pct != null ? ` (${fmtPct(pct)})` : ''}</span>`;
+}
+const fmtDate = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) : '—';
+function periodLabel(p, g) {
+  if (g === 'monthly') { const [y, m] = p.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('en-US', {month: 'short', year: 'numeric'}); }
+  if (g === 'annual') return p;
+  return new Date(p + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: '2-digit'});
+}
+
+// ── Charts ────────────────────────────────────────────────────────────────────
+const charts = {};
+function destroyCharts() { for (const k of Object.keys(charts)) { charts[k].destroy(); delete charts[k]; } }
+const crosshair = {
+  id: 'crosshair',
+  afterDatasetsDraw(chart) {
+    const a = chart.tooltip?.getActiveElements?.();
+    if (!a || !a.length || chart.config.type !== 'line') return;
+    const x = a[0].element.x, {top, bottom} = chart.chartArea, ctx = chart.ctx;
+    ctx.save(); ctx.strokeStyle = css('--axis'); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.restore();
+  }
+};
+const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+function shortDate(iso, span) {
+  const d = new Date(iso + 'T12:00:00');
+  return span > 200 ? d.toLocaleDateString('en-US', {month: 'short', year: '2-digit'}).replace(' ', " '")
+                    : d.toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+}
+function baseOptions({money = true, stacked = false, legend = false, xTicks = 8} = {}) {
+  const ink2 = css('--ink-2'), grid = css('--grid');
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: {mode: 'index', intersect: false},
+    plugins: {
+      legend: {display: legend, position: 'bottom', labels: {color: ink2, boxWidth: 10, boxHeight: 10, useBorderRadius: true, borderRadius: 3}},
+      tooltip: {backgroundColor: css('--surface'), titleColor: css('--ink'), bodyColor: css('--ink'), borderColor: css('--border'),
+        borderWidth: 1, padding: 10, boxPadding: 4, usePointStyle: true,
+        callbacks: {title: items => items.length && isoDay.test(items[0].label) ? fmtDate(items[0].label) : items[0]?.label, label: c => ` ${c.dataset.label ? c.dataset.label + ': ' : ''}${money ? fmtMoney(c.parsed.y) : c.parsed.y}`}},
+    },
+    scales: {
+      x: {stacked, grid: {display: false}, border: {color: css('--axis')}, ticks: {color: ink2, maxTicksLimit: xTicks, maxRotation: 0, autoSkip: true,
+          callback: function (v) { const l = this.getLabelForValue(v); return isoDay.test(l) ? shortDate(l, this.chart.data.labels.length) : l; }}},
+      y: {stacked, grid: {color: grid}, border: {display: false}, ticks: {color: ink2, callback: v => money ? fmtCompact(v) : v, maxTicksLimit: 6}},
+    },
+  };
+}
+function lineChart(id, labels, datasets, opts = {}) {
+  const el = document.getElementById(id); if (!el) return;
+  const o = baseOptions(opts);
+  const many = labels.length > 60;
+  charts[id] = new Chart(el, {type: 'line', plugins: [crosshair], options: o, data: {labels, datasets: datasets.map(d => ({
+    borderWidth: 2, pointRadius: many ? 0 : 3, pointHoverRadius: 5, tension: 0, pointBackgroundColor: d.color, borderColor: d.color,
+    backgroundColor: d.fill ? hexA(d.color, opts.stacked ? 0.85 : 0.12) : d.color, fill: d.fill ? (opts.stacked ? true : 'origin') : false,
+    ...d})) }});
+}
+function barChart(id, labels, datasets, opts = {}) {
+  const el = document.getElementById(id); if (!el) return;
+  const o = baseOptions(opts);
+  if (opts.horizontal) { o.indexAxis = 'y'; [o.scales.x, o.scales.y] = [o.scales.y, o.scales.x];
+    o.scales.x.ticks.callback = v => fmtCompact(v); o.scales.y.ticks.callback = function (v) { return this.getLabelForValue(v); }; o.scales.y.ticks.autoSkip = false; }
+  charts[id] = new Chart(el, {type: 'bar', options: o, data: {labels, datasets: datasets.map(d => ({
+    borderRadius: opts.stacked ? 0 : 4, borderSkipped: 'start', borderWidth: opts.stacked ? {top: 2} : 0,
+    borderColor: css('--surface'), maxBarThickness: 36, backgroundColor: d.color, ...d})) }});
+}
+function hexA(hex, a) {
+  const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+}
+function spark(values, w = 110, h = 28) {
+  if (!values || values.length < 2) return '';
+  const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+  const pts = values.map((v, i) => `${(i / (values.length - 1) * w).toFixed(1)},${(h - 2 - (v - min) / span * (h - 4)).toFixed(1)}`).join(' ');
+  const color = values[values.length - 1] >= values[0] ? css('--up') : css('--down');
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline fill="none" stroke="${color}" stroke-width="1.5" points="${pts}"/></svg>`;
+}
+// Fold more than 7 series into "Other" so a color is never generated.
+function foldSeries(series, max = 8) {
+  if (series.length <= max) return series;
+  const keep = series.slice(0, max - 1), rest = series.slice(max - 1);
+  const other = rest[0].values.map((_, i) => rest.reduce((s, r) => s + r.values[i], 0));
+  return [...keep, {key: 'Other', name: `Other (${rest.length})`, values: other, other: true}];
+}
+function seriesColor(s, i, group) {
+  if (group === 'asset_class') return classColor(s.key);
+  if (s.other) return css('--s-other');
+  return css(SERIES[i % 8]);
+}
+function legendHtml(items) {
+  return `<div class="legend">${items.map(i => `<span><span class="dot" style="background:${i.color}"></span>${esc(i.name)}</span>`).join('')}</div>`;
+}
+function seg(name, options, current) {
+  return `<div class="seg" data-seg="${name}">${options.map(([v, l]) => `<button data-v="${v}" class="${v === current ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+}
+function bindSeg(root, name, fn) {
+  root.querySelectorAll(`[data-seg="${name}"] button`).forEach(b => b.onclick = () => fn(b.dataset.v));
+}
+const RANGES = [['1M', '1M'], ['3M', '3M'], ['6M', '6M'], ['YTD', 'YTD'], ['1Y', '1Y'], ['3Y', '3Y'], ['ALL', 'All']];
+function sliceRange(days, range) {
+  if (!days.length || range === 'ALL') return 0;
+  const end = new Date(days[days.length - 1] + 'T12:00:00');
+  let start = new Date(end);
+  if (range === 'YTD') start = new Date(end.getFullYear(), 0, 1);
+  else { const m = {'1M': 1, '3M': 3, '6M': 6, '1Y': 12, '3Y': 36}[range]; start.setMonth(start.getMonth() - m); }
+  const iso = start.toISOString().slice(0, 10);
+  const i = days.findIndex(d => d >= iso);
+  return i < 0 ? 0 : i;
+}
+
+// ── Router ────────────────────────────────────────────────────────────────────
+const state = {nw: {granularity: 'daily', range: '1Y', group: 'total', flows: 'monthly', table: false},
+               overview: {range: '1Y'}, account: {range: 'ALL'}, activity: {account_id: '', kind: '', q: ''},
+               assets: {cls: ''}};
+let lastPath = null;
+async function route() {
+  destroyCharts();
+  if (location.hash !== lastPath) { window.scrollTo(0, 0); lastPath = location.hash; }
+  const parts = location.hash.replace(/^#\/?/, '').split('/');
+  const view = parts[0] || 'overview';
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
+  const main = $('#main');
+  try {
+    if (view === 'networth') await viewNetWorth(main);
+    else if (view === 'accounts' && parts[1]) await viewAccount(main, +parts[1]);
+    else if (view === 'accounts') await viewAccounts(main);
+    else if (view === 'assets' && parts[1]) await viewAsset(main, +parts[1]);
+    else if (view === 'assets') await viewAssets(main);
+    else if (view === 'activity') await viewActivity(main);
+    else if (view === 'connections') await viewConnections(main);
+    else await viewOverview(main);
+  } catch (e) {
+    main.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+window.addEventListener('hashchange', route);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', route);
+
+// ── Portfolio overview ────────────────────────────────────────────────────────
+async function viewOverview(main) {
+  const [s, nw] = await Promise.all([api('/api/summary'), api(`/api/networth?granularity=daily&range=${state.overview.range}`)]);
+  if (!nw.points.length) {
+    main.innerHTML = `<div class="empty"><h1>Welcome</h1><p>Connect an investment account or add one by hand to start tracking.</p>
+      <p><a class="btn primary" href="#/connections">Connect an institution</a> <a class="btn" href="#/accounts">Add a manual account</a></p></div>`;
+    return;
+  }
+  const ch = s.changes;
+  const chip = (k) => ch[k] ? `<span class="chip"><b>${k}</b>${delta(ch[k].change, ch[k].pct)}</span>` : '';
+  const alloc = s.allocation.asset_class, allocTotal = alloc.reduce((a, b) => a + b.value, 0);
+  main.innerHTML = `
+    ${s.problems.length ? `<div class="banner">⚠ ${s.problems.map(p => `${esc(p.institution_name || 'A connection')} needs attention (${esc(p.error_code || p.status)})`).join('; ')} — <a href="#/connections">fix in Connections</a></div>` : ''}
+    <div class="hero">
+      <div><div class="label">Net worth · ${fmtDate(s.as_of)}</div><div class="big">${fmtMoney(s.net_worth)}</div></div>
+      <div class="chips">${['1D', '1W', '1M', 'YTD', '1Y'].map(chip).join('')}</div>
+    </div>
+    <div class="grid g4" style="margin-bottom:16px">
+      <div class="card tile"><div class="label">Assets</div><div class="value">${fmtMoney(s.assets)}</div></div>
+      <div class="card tile"><div class="label">Liabilities</div><div class="value">${fmtMoney(s.liabilities)}</div></div>
+      <div class="card tile"><div class="label">Invested (holdings)</div><div class="value">${fmtMoney(s.invested)}</div></div>
+      <div class="card tile"><div class="label">Unrealized gain</div><div class="value">${delta(s.unrealized.gain, s.unrealized.pct)}</div>
+        <div class="note">on ${fmtMoney(s.unrealized.covered_value)} with cost basis</div></div>
+    </div>
+    <div class="grid g3" style="margin-bottom:16px">
+      <div class="card">
+        <div class="card-head"><h2>Net worth</h2><div class="spacer"></div>${seg('ovr', RANGES, state.overview.range)}</div>
+        <div class="chart"><canvas id="c-ov-nw" aria-label="Net worth over time" role="img"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Allocation</h2><span class="sub small">by asset class</span></div>
+        ${alloc.map(a => `<div class="alloc-row"><span><span class="dot" style="background:${classColor(a.name)}"></span>${esc(a.name)}</span>
+          <span class="n" style="text-align:right">${fmtMoney(a.value)}</span><span class="muted small" style="text-align:right">${(a.value / allocTotal * 100).toFixed(1)}%</span>
+          <div class="track"><div class="fill" style="width:${(a.value / alloc[0].value * 100).toFixed(1)}%;background:${classColor(a.name)}"></div></div></div>`).join('')}
+      </div>
+    </div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card"><div class="card-head"><h2>By account type</h2></div><div class="chart short"><canvas id="c-ov-cat"></canvas></div></div>
+      <div class="card"><div class="card-head"><h2>By institution</h2></div><div class="chart short"><canvas id="c-ov-inst"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Top holdings</h2><div class="spacer"></div><a href="#/assets">All assets →</a></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Asset</th><th>Class</th><th class="n">Value</th><th>Weight</th><th class="n">Gain</th></tr></thead>
+        <tbody>${s.top_holdings.map(h => {
+          const gain = h.cost_basis != null && !h.missing_basis ? h.value - h.cost_basis : null;
+          const w = s.invested ? h.value / s.invested * 100 : 0;
+          return `<tr class="click" onclick="location.hash='#/assets/${h.id}'"><td><span class="tick">${esc(h.ticker || '')}</span> <span class="muted">${esc(h.name)}</span></td>
+            <td class="nowrap"><span class="dot" style="background:${classColor(h.asset_class)}"></span>${esc(h.asset_class)}</td>
+            <td class="n">${fmtMoney(h.value)}</td><td><span class="weight" style="width:${Math.max(2, w * 1.5).toFixed(0)}px"></span><span class="small muted">${w.toFixed(1)}%</span></td>
+            <td class="n">${delta(gain, gain != null && h.cost_basis ? gain / h.cost_basis * 100 : null)}</td></tr>`;
+        }).join('')}</tbody></table></div>
+    </div>`;
+  bindSeg(main, 'ovr', v => { state.overview.range = v; route(); });
+  lineChart('c-ov-nw', nw.points.map(p => p.day), [{label: 'Net worth', data: nw.points.map(p => p.value), color: css('--s1'), fill: true}]);
+  const cat = s.allocation.category.filter(x => x.value > 0), inst = s.allocation.institution.filter(x => x.value > 0);
+  barChart('c-ov-cat', cat.map(x => x.name), [{label: 'Value', data: cat.map(x => x.value), color: css('--s1')}], {horizontal: true});
+  barChart('c-ov-inst', inst.map(x => x.name), [{label: 'Value', data: inst.map(x => x.value), color: css('--s1')}], {horizontal: true});
+}
+
+// ── Net worth ─────────────────────────────────────────────────────────────────
+async function viewNetWorth(main) {
+  const st = state.nw;
+  const [nw, fl] = await Promise.all([
+    api(`/api/networth?granularity=${st.granularity}&range=${st.range}&group=${st.group}`),
+    api(`/api/flows?granularity=${st.flows}&range=${st.range === '1M' ? '3M' : st.range}`),
+  ]);
+  const g = st.granularity, pts = nw.points;
+  const labels = pts.map(p => g === 'daily' ? p.day : periodLabel(p.period, g));
+  const last = pts[pts.length - 1], first = pts[0];
+  const total = last && first ? last.value - first.value : null;
+  const series = foldSeries(nw.series);
+  main.innerHTML = `
+    <h1>Net worth</h1>
+    <div class="sub" style="margin-bottom:16px">${last ? `${fmtMoney(last.value)} · ${delta(total, first.value ? total / Math.abs(first.value) * 100 : null)} over this range` : 'No history yet'}</div>
+    <div class="toolbar">
+      ${seg('gran', [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['annual', 'Annual']], g)}
+      ${seg('range', RANGES, st.range)}
+      <select id="nw-group" aria-label="Break down by">
+        ${[['total', 'Total'], ['kind', 'Assets vs liabilities'], ['asset_class', 'By asset class'], ['category', 'By account type'], ['account', 'By account'], ['institution', 'By institution']]
+          .map(([v, l]) => `<option value="${v}" ${v === st.group ? 'selected' : ''}>${l}</option>`).join('')}
+      </select>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>Net worth</h2></div>
+      <div class="chart tall"><canvas id="c-nw" role="img" aria-label="Net worth history"></canvas></div>
+      ${series.length ? legendHtml(series.map((s, i) => ({name: s.name, color: seriesColor(s, i, st.group)}))) : ''}
+    </div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card"><div class="card-head"><h2>Change per ${{daily: 'day', weekly: 'week', monthly: 'month', annual: 'year'}[g]}</h2></div>
+        <div class="chart"><canvas id="c-nw-chg"></canvas></div></div>
+      <div class="card"><div class="card-head"><h2>What moved it</h2><div class="spacer"></div>${seg('flows', [['weekly', 'W'], ['monthly', 'M'], ['annual', 'Y']], st.flows)}</div>
+        <div class="chart"><canvas id="c-nw-flows"></canvas></div>
+        <div class="small muted" style="margin-top:8px">Deposits are contributions and transfers reported by linked accounts; market is the rest of the change, apart from accounts added or closed.</div></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Periods</h2><div class="spacer"></div>${g === 'daily' && pts.length > 120 ? '<span class="small muted">most recent 120 days</span>' : ''}</div>
+      <div class="scroll"><table><thead><tr><th>Period</th><th class="n">Net worth</th><th class="n">Change</th><th class="n">%</th></tr></thead>
+      <tbody>${pts.slice().reverse().slice(0, 120).map((p, i) => `<tr><td>${g === 'daily' ? fmtDate(p.day) : periodLabel(p.period, g)}</td>
+        <td class="n">${fmtMoney(p.value)}</td><td class="n">${delta(p.change, null)}</td><td class="n">${fmtPct(p.pct)}</td></tr>`).join('')}</tbody></table></div>
+    </div>`;
+  bindSeg(main, 'gran', v => { st.granularity = v; route(); });
+  bindSeg(main, 'range', v => { st.range = v; route(); });
+  bindSeg(main, 'flows', v => { st.flows = v; route(); });
+  $('#nw-group').onchange = e => { st.group = e.target.value; route(); };
+  const groupTitle = $('#nw-group').selectedOptions[0].text;
+  main.querySelector('.card .card-head h2').textContent = st.group === 'total' ? 'Net worth' : `Net worth · ${groupTitle}`;
+
+  if (st.group === 'total') {
+    if (g === 'daily' || g === 'weekly') lineChart('c-nw', labels, [{label: 'Net worth', data: pts.map(p => p.value), color: css('--s1'), fill: true}]);
+    else barChart('c-nw', labels, [{label: 'Net worth', data: pts.map(p => p.value), color: css('--s1')}]);
+  } else if (st.group === 'kind') {
+    const ds = series.map(s => ({label: s.name, data: s.values, color: s.key === 'Liabilities' ? css('--s2') : css('--s1')}));
+    ds.push({label: 'Net worth', data: pts.map(p => p.value), color: css('--ink'), type: 'line', borderDash: [4, 3]});
+    barOrLine(g, labels, ds, false);
+  } else {
+    const ds = series.map((s, i) => ({label: s.name, data: s.values, color: seriesColor(s, i, st.group), fill: true}));
+    barOrLine(g, labels, ds, true);
+  }
+  const chg = pts.filter(p => p.change != null);
+  barChart('c-nw-chg', chg.map(p => g === 'daily' ? p.day : periodLabel(p.period, g)),
+    [{label: 'Change', data: chg.map(p => p.change), backgroundColor: chg.map(p => p.change >= 0 ? css('--s1') : css('--s2'))}]);
+  const fp = fl.periods;
+  barChart('c-nw-flows', fp.map(p => periodLabel(p.period, st.flows)), [
+    {label: 'Deposits', data: fp.map(p => p.deposits), color: css('--s3'), stack: 'a'},
+    {label: 'Market', data: fp.map(p => p.market), color: css('--s1'), stack: 'a'},
+    ...(fp.some(p => p.accounts) ? [{label: 'Accounts added or closed', data: fp.map(p => p.accounts), color: css('--s-other'), stack: 'a'}] : []),
+  ], {stacked: true, legend: true});
+}
+function barOrLine(g, labels, ds, stacked) {
+  if (g === 'daily' || g === 'weekly') lineChart('c-nw', labels, ds.map(d => d.type === 'line' ? {...d, fill: false} : d), {stacked, legend: false});
+  else barChart('c-nw', labels, ds, {stacked, legend: false});
+}
+
+// ── Accounts ──────────────────────────────────────────────────────────────────
+async function viewAccounts(main) {
+  const {accounts} = await api('/api/accounts');
+  const open = accounts.filter(a => !a.closed_on), closed = accounts.filter(a => a.closed_on);
+  const groups = {};
+  for (const a of open) (groups[a.category] ||= []).push(a);
+  const order = Object.keys(groups).sort((x, y) => sumOf(groups[y]) - sumOf(groups[x]));
+  const row = a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'">
+      <td><div>${esc(a.name)} ${a.mask ? `<span class="muted small">••${esc(a.mask)}</span>` : ''} ${!a.included ? '<span class="pill">excluded</span>' : ''}
+        ${a.item_status && a.item_status !== 'ok' ? '<span class="pill warn">reconnect</span>' : ''}</div>
+        <div class="small muted">${esc(a.institution || 'Manual')}${a.source === 'manual' ? ' · manual' : ''}${a.value_day ? ` · as of ${fmtDate(a.value_day)}` : ''}</div></td>
+      <td>${spark(a.spark)}</td>
+      <td class="n">${a.kind === 'liability' ? '−' : ''}${fmtMoney(a.current_value)}</td>
+      <td class="n">${delta(a.change_1d * (a.kind === 'liability' ? -1 : 1))}</td>
+      <td class="n">${delta(a.change_1m * (a.kind === 'liability' ? -1 : 1))}</td>
+      <td class="n">${delta(a.gain)}</td></tr>`;
+  main.innerHTML = `
+    <div class="toolbar"><div><h1>Accounts</h1><div class="sub">${open.length} open · ${fmtMoney(sumOf(open.filter(a => a.included)))} net</div></div>
+      <div class="spacer"></div><button class="btn" id="add-acct">+ Manual account</button><a class="btn primary" href="#/connections">Connect institution</a></div>
+    <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Balances by account</h2></div><div class="chart short"><canvas id="c-accts"></canvas></div></div>
+    ${open.length ? `<div class="card scroll"><table>
+      <thead><tr><th>Account</th><th>90 days</th><th class="n">Value</th><th class="n">1 day</th><th class="n">30 days</th><th class="n">Unrealized</th></tr></thead>
+      ${order.map(c => `<tbody><tr><td colspan="2"><div class="group-title">${esc(c)}</div></td><td class="n"><div class="group-title" style="justify-content:flex-end">${fmtMoney(sumOf(groups[c]))}</div></td><td colspan="3"></td></tr>${groups[c].map(row).join('')}</tbody>`).join('')}
+    </table></div>` : '<div class="empty">No accounts yet.</div>'}
+    ${closed.length ? `<div class="card scroll" style="margin-top:16px"><h2>Closed</h2><table><tbody>${closed.map(a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'"><td>${esc(a.name)} <span class="muted small">${esc(a.institution)}</span></td><td class="n muted">closed ${fmtDate(a.closed_on)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  $('#add-acct').onclick = () => accountDialog();
+  const ranked = open.filter(a => a.included && a.current_value).sort((x, y) => signed(y) - signed(x));
+  barChart('c-accts', ranked.map(a => a.name), [{label: 'Value', data: ranked.map(signed),
+    backgroundColor: ranked.map(a => a.kind === 'liability' ? css('--s2') : css('--s1'))}], {horizontal: true});
+}
+const signed = a => (a.kind === 'liability' ? -1 : 1) * (a.current_value || 0);
+const sumOf = list => list.reduce((s, a) => s + signed(a), 0);
+
+function dialog(html, onSubmit) {
+  const d = document.createElement('dialog');
+  d.innerHTML = `<form method="dialog" class="form">${html}<div class="actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Save</button></div></form>`;
+  $('#dialogs').appendChild(d);
+  const form = d.querySelector('form');
+  form.addEventListener('submit', async e => {
+    if (e.submitter?.value !== 'ok') return;
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    try { await onSubmit(data); d.close(); route(); } catch (err) { toast(err.message); }
+  });
+  d.addEventListener('close', () => d.remove());
+  d.showModal();
+  return d;
+}
+const numOrNull = v => v === '' || v == null ? null : Number(String(v).replace(/[$,]/g, ''));
+
+function accountDialog(acct = null) {
+  const cats = ME.categories;
+  dialog(`<h2>${acct ? 'Edit account' : 'Add a manual account'}</h2>
+    <label>Name<input name="name" required maxlength="120" value="${esc(acct?.name || '')}"></label>
+    ${!acct || acct.source === 'manual' ? `<label>Institution<input name="institution" maxlength="120" value="${esc(acct?.institution || '')}" placeholder="optional"></label>` : ''}
+    <div class="row">
+      <label>Type<select name="category">${cats.map(c => `<option ${c === (acct?.category || 'Taxable') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label>Counts as<select name="kind"><option value="asset">Asset</option><option value="liability" ${acct?.kind === 'liability' ? 'selected' : ''}>Liability</option></select></label>
+    </div>
+    ${acct ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="included" ${acct.included ? 'checked' : ''} style="width:auto"> Include in net worth</label>`
+      : `<div class="row"><label>Current value<input name="value" inputmode="decimal" placeholder="optional — or add holdings"></label>
+         <label>As of<input type="date" name="value_day" value="${ME.today}" max="${ME.today}"></label></div>`}
+    <label>Notes<textarea name="notes" rows="2" maxlength="2000">${esc(acct?.notes || '')}</textarea></label>`,
+  async f => {
+    if (acct) {
+      const body = {name: f.name, category: f.category, kind: f.kind, notes: f.notes, included: f.included === 'on'};
+      if (f.institution !== undefined) body.institution = f.institution;
+      await api(`/api/accounts/${acct.id}`, {method: 'PATCH', body});
+    } else {
+      const r = await api('/api/accounts', {method: 'POST', body: {name: f.name, institution: f.institution, category: f.category,
+        kind: f.kind, notes: f.notes, value: numOrNull(f.value), value_day: f.value_day || null}});
+      location.hash = `#/accounts/${r.id}`;
+    }
+  });
+}
+
+async function viewAccount(main, id) {
+  const d = await api(`/api/accounts/${id}`);
+  const a = d.account, manual = a.source === 'manual';
+  const h = d.history, sign = a.kind === 'liability' ? -1 : 1;
+  const st = state.account;
+  const i0 = sliceRange(h.days, st.range);
+  const days = h.days.slice(i0), vals = h.values.slice(i0);
+  const cur = h.values[h.values.length - 1] ?? 0;
+  const totalValue = d.holdings.reduce((s, x) => s + x.value, 0);
+  const cost = d.holdings.filter(x => x.cost_basis != null).reduce((s, x) => s + x.cost_basis, 0);
+  const covered = d.holdings.filter(x => x.cost_basis != null).reduce((s, x) => s + x.value, 0);
+  main.innerHTML = `
+    <a class="back" href="#/accounts">← Accounts</a>
+    <div class="toolbar"><div><h1>${esc(a.name)} ${a.mask ? `<span class="muted">••${esc(a.mask)}</span>` : ''}</h1>
+      <div class="sub">${esc(a.institution || 'Manual')} · ${esc(a.category)} · ${a.kind}${a.closed_on ? ` · closed ${fmtDate(a.closed_on)}` : ''}${!a.included ? ' · excluded from net worth' : ''}</div></div>
+      <div class="spacer"></div>
+      <button class="btn" id="edit-acct">Edit</button>
+      ${manual ? '<button class="btn" id="add-holding">+ Holding</button>' : ''}
+      <button class="btn" id="add-value">+ Value</button>
+      ${manual || a.closed_on ? '<button class="btn danger" id="del-acct">Delete</button>' : ''}
+    </div>
+    <div class="grid g4" style="margin-bottom:16px">
+      <div class="card tile"><div class="label">Value</div><div class="value">${fmtMoney(cur * sign)}</div></div>
+      <div class="card tile"><div class="label">Change over range</div><div class="value">${vals.length ? delta((vals[vals.length - 1] - vals[0]) * sign, vals[0] ? (vals[vals.length - 1] - vals[0]) / Math.abs(vals[0]) * 100 : null) : '—'}</div></div>
+      <div class="card tile"><div class="label">Holdings</div><div class="value">${d.holdings.length}</div></div>
+      <div class="card tile"><div class="label">Unrealized gain</div><div class="value">${cost ? delta(covered - cost, (covered - cost) / cost * 100) : '—'}</div></div>
+    </div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card"><div class="card-head"><h2>Value</h2><div class="spacer"></div>${seg('arange', RANGES, st.range)}</div>
+        <div class="chart"><canvas id="c-acct"></canvas></div></div>
+      <div class="card"><div class="card-head"><h2>Allocation over time</h2></div>
+        <div class="chart"><canvas id="c-acct-cls"></canvas></div><div id="acct-cls-legend"></div></div>
+    </div>
+    <div class="card scroll" style="margin-bottom:16px"><div class="card-head"><h2>Holdings</h2></div>
+      ${d.holdings.length ? `<table><thead><tr><th>Asset</th><th>Class</th><th class="n">Quantity</th><th class="n">Price</th><th class="n">Value</th><th class="n">Weight</th><th class="n">Cost basis</th><th class="n">Gain</th>${manual ? '<th></th>' : ''}</tr></thead>
+      <tbody>${d.holdings.map(x => `<tr><td><a href="#/assets/${x.security_id}"><span class="tick">${esc(x.ticker || '')}</span></a> <span class="muted">${esc(x.name)}</span></td>
+        <td class="nowrap"><span class="dot" style="background:${classColor(x.asset_class)}"></span>${esc(x.asset_class)}</td>
+        <td class="n">${fmtQty(x.quantity)}</td><td class="n">${fmtMoney(x.price, 2)}</td><td class="n">${fmtMoney(x.value)}</td>
+        <td class="n">${totalValue ? (x.value / totalValue * 100).toFixed(1) + '%' : '—'}</td>
+        <td class="n">${fmtMoney(x.cost_basis)}</td><td class="n">${x.cost_basis != null ? delta(x.value - x.cost_basis, x.cost_basis ? (x.value - x.cost_basis) / x.cost_basis * 100 : null) : '—'}</td>
+        ${manual ? `<td class="n"><button class="btn small" data-edit-h="${x.security_id}">Edit</button></td>` : ''}</tr>`).join('')}</tbody></table>`
+      : `<div class="muted">${manual ? 'No holdings. Track this account by its value, or add holdings to value it by position.' : 'This account reports a balance only.'}</div>`}
+    </div>
+    <div class="grid g2">
+      <div class="card scroll"><div class="card-head"><h2>Recent activity</h2><div class="spacer"></div><a href="#/activity" onclick="state.activity.account_id='${a.id}'">All →</a></div>
+        ${activityTable(d.transactions.slice(0, 15), false)}</div>
+      <div class="card scroll"><div class="card-head"><h2>Recorded values</h2><span class="small muted">add past values to fill in history</span></div>
+        <table><thead><tr><th>Date</th><th class="n">Value</th><th>Source</th><th></th></tr></thead><tbody>
+        ${d.values.slice(0, 40).map(v => `<tr><td>${fmtDate(v.day)}</td><td class="n">${fmtMoney(v.value, 2)}</td><td class="muted small">${esc(v.source)}</td>
+          <td class="n">${v.source === 'sync' ? '' : `<button class="btn small" data-del-v="${v.day}">Remove</button>`}</td></tr>`).join('')}
+        </tbody></table>${d.values.length > 40 ? `<div class="small muted">${d.values.length - 40} older values not shown</div>` : ''}</div>
+    </div>`;
+  bindSeg(main, 'arange', v => { st.range = v; route(); });
+  $('#edit-acct').onclick = () => accountDialog(a);
+  $('#add-value').onclick = () => dialog(`<h2>Record a value</h2><p class="small muted" style="margin:0">Use this to backfill history from old statements. Values carry forward until the next one.</p>
+    <div class="row"><label>Date<input type="date" name="day" required max="${ME.today}" value="${ME.today}"></label>
+    <label>Value<input name="value" required inputmode="decimal"></label></div>`,
+    f => api(`/api/accounts/${a.id}/values`, {method: 'POST', body: {day: f.day, value: numOrNull(f.value)}}));
+  if (manual) $('#add-holding').onclick = () => holdingDialog(a.id);
+  const del = $('#del-acct');
+  if (del) del.onclick = async () => {
+    if (!confirm(`Delete ${a.name} and all of its history? This cannot be undone.`)) return;
+    try { await api(`/api/accounts/${a.id}`, {method: 'DELETE'}); location.hash = '#/accounts'; } catch (e) { toast(e.message); }
+  };
+  main.querySelectorAll('[data-edit-h]').forEach(b => b.onclick = () => holdingDialog(a.id, d.holdings.find(x => x.security_id === +b.dataset.editH)));
+  main.querySelectorAll('[data-del-v]').forEach(b => b.onclick = async () => {
+    try { await api(`/api/accounts/${a.id}/values/${b.dataset.delV}`, {method: 'DELETE'}); route(); } catch (e) { toast(e.message); }
+  });
+  lineChart('c-acct', days, [{label: a.name, data: vals.map(v => v * sign), color: css('--s1'), fill: true}]);
+  const classes = Object.keys(h.by_class).sort((x, y) => CLASS_ORDER.indexOf(x) - CLASS_ORDER.indexOf(y));
+  if (classes.length) {
+    lineChart('c-acct-cls', days, classes.map(c => ({label: c, data: h.by_class[c].slice(i0), color: classColor(c), fill: true})), {stacked: true});
+    $('#acct-cls-legend').innerHTML = legendHtml(classes.map(c => ({name: c, color: classColor(c)})));
+  } else {
+    $('#c-acct-cls').parentElement.innerHTML = '<div class="empty">No position history for this account.</div>';
+  }
+}
+
+function holdingDialog(accountId, h = null) {
+  const del = h ? `<button type="button" class="btn danger" id="h-del" style="margin-right:auto">Remove holding</button>` : '';
+  const d = dialog(`<h2>${h ? 'Edit holding' : 'Add a holding'}</h2>
+    <div class="row"><label>Ticker<input name="ticker" maxlength="20" value="${esc(h?.ticker || '')}" placeholder="optional, e.g. VTI"></label>
+    <label>Asset class<select name="asset_class">${ME.asset_classes.map(c => `<option ${c === (h?.asset_class || 'Stocks') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
+    <label>Name<input name="name" maxlength="200" value="${esc(h?.name || '')}" placeholder="defaults to the ticker"></label>
+    <div class="row"><label>Quantity<input name="quantity" inputmode="decimal" value="${h?.quantity ?? ''}"></label>
+    <label>Price<input name="price" inputmode="decimal" value="${h?.price ?? ''}" placeholder="blank: latest close if linked"></label></div>
+    <div class="row"><label>…or total value<input name="value" inputmode="decimal" placeholder="for things without a price"></label>
+    <label>Cost basis<input name="cost_basis" inputmode="decimal" value="${h?.cost_basis ?? ''}"></label></div>
+    <p class="small muted" style="margin:0">A ticker that any linked account also holds follows that account's daily close.</p>${del}`,
+  f => {
+    const body = {name: f.name, ticker: f.ticker || null, asset_class: f.asset_class, quantity: numOrNull(f.quantity),
+      price: numOrNull(f.price), value: numOrNull(f.value), cost_basis: numOrNull(f.cost_basis)};
+    return h ? api(`/api/accounts/${accountId}/holdings/${h.security_id}`, {method: 'PUT', body})
+             : api(`/api/accounts/${accountId}/holdings`, {method: 'POST', body});
+  });
+  const b = d.querySelector('#h-del');
+  if (b) b.onclick = async () => {
+    if (!confirm('Remove this holding?')) return;
+    try { await api(`/api/accounts/${accountId}/holdings/${h.security_id}`, {method: 'DELETE'}); d.close(); route(); } catch (e) { toast(e.message); }
+  };
+}
+
+// ── Assets ────────────────────────────────────────────────────────────────────
+async function viewAssets(main) {
+  const {assets, total} = await api('/api/assets');
+  const cls = state.assets.cls;
+  const shown = cls ? assets.filter(a => a.asset_class === cls) : assets;
+  const byClass = {};
+  for (const a of assets) byClass[a.asset_class] = (byClass[a.asset_class] || 0) + (a.value || 0);
+  const classes = CLASS_ORDER.filter(c => byClass[c]);
+  main.innerHTML = `
+    <div class="toolbar"><div><h1>Assets</h1><div class="sub">${assets.length} holdings · ${fmtMoney(total)}</div></div></div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card"><div class="card-head"><h2>Largest positions</h2></div><div class="chart"><canvas id="c-assets"></canvas></div></div>
+      <div class="card"><div class="card-head"><h2>Asset classes</h2></div><div class="chart"><canvas id="c-classes"></canvas></div></div>
+    </div>
+    <div class="toolbar">${seg('cls', [['', 'All'], ...classes.map(c => [c, c])], cls)}</div>
+    <div class="card scroll"><table>
+      <thead><tr><th>Asset</th><th>Class</th><th class="n">Quantity</th><th class="n">Price</th><th class="n">Value</th><th class="n">Weight</th>
+        <th class="n">1 day</th><th class="n">30 days</th><th class="n">Gain</th><th>Held in</th></tr></thead>
+      <tbody>${shown.map(a => `<tr class="click" onclick="location.hash='#/assets/${a.id}'">
+        <td style="min-width:200px"><div class="tick">${esc(a.ticker || a.name)}</div>${a.ticker ? `<div class="small muted">${esc(a.name)}</div>` : ''}</td>
+        <td class="nowrap"><span class="dot" style="background:${classColor(a.asset_class)}"></span>${esc(a.asset_class)}</td>
+        <td class="n">${fmtQty(a.quantity)}</td><td class="n">${fmtMoney(a.close_price, 2)}</td><td class="n">${fmtMoney(a.value)}</td>
+        <td class="n">${a.weight != null ? a.weight.toFixed(1) + '%' : '—'}</td>
+        <td class="n">${delta(a.change_1d)}</td><td class="n">${delta(a.change_1m)}</td>
+        <td class="n">${delta(a.gain, a.gain != null && a.cost_basis ? a.gain / a.cost_basis * 100 : null)}</td>
+        <td class="small muted">${a.positions.map(p => esc(p.account)).join(', ')}</td></tr>`).join('')}</tbody></table></div>`;
+  bindSeg(main, 'cls', v => { state.assets.cls = v; route(); });
+  const top = shown.slice(0, 12);
+  barChart('c-assets', top.map(a => a.ticker || a.name.slice(0, 18)), [{label: 'Value', data: top.map(a => a.value),
+    backgroundColor: top.map(a => classColor(a.asset_class))}], {horizontal: true});
+  barChart('c-classes', classes, [{label: 'Value', data: classes.map(c => byClass[c]), backgroundColor: classes.map(classColor)}]);
+}
+
+async function viewAsset(main, id) {
+  const d = await api(`/api/assets/${id}`);
+  const s = d.security, h = d.history;
+  const total = d.positions.reduce((x, p) => x + p.value, 0);
+  const cost = d.positions.filter(p => p.cost_basis != null).reduce((x, p) => x + p.cost_basis, 0);
+  const i0 = sliceRange(h.days, state.account.range);
+  main.innerHTML = `
+    <a class="back" href="#/assets">← Assets</a>
+    <div class="toolbar"><div><h1>${esc(s.ticker ? s.ticker + ' · ' : '')}${esc(s.name)}</h1>
+      <div class="sub">${esc(s.type)} · last close ${fmtMoney(s.close_price, 2)}${s.close_price_as_of ? ` on ${fmtDate(s.close_price_as_of)}` : ''}</div></div>
+      <div class="spacer"></div>
+      <label class="small muted">Asset class <select id="cls-ovr">${ME.asset_classes.map(c => `<option ${c === s.effective_class ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    </div>
+    <div class="grid g4" style="margin-bottom:16px">
+      <div class="card tile"><div class="label">Value</div><div class="value">${fmtMoney(total)}</div></div>
+      <div class="card tile"><div class="label">Quantity</div><div class="value">${fmtQty(d.positions.reduce((x, p) => x + p.quantity, 0))}</div></div>
+      <div class="card tile"><div class="label">Cost basis</div><div class="value">${cost ? fmtMoney(cost) : '—'}</div></div>
+      <div class="card tile"><div class="label">Unrealized gain</div><div class="value">${cost ? delta(total - cost, (total - cost) / cost * 100) : '—'}</div></div>
+    </div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card"><div class="card-head"><h2>Value held</h2><div class="spacer"></div>${seg('arange', RANGES, state.account.range)}</div><div class="chart"><canvas id="c-asset-v"></canvas></div></div>
+      <div class="card"><div class="card-head"><h2>Quantity held</h2></div><div class="chart"><canvas id="c-asset-q"></canvas></div></div>
+    </div>
+    <div class="grid g2">
+      <div class="card scroll"><div class="card-head"><h2>Positions</h2></div><table><thead><tr><th>Account</th><th class="n">Quantity</th><th class="n">Value</th><th class="n">Gain</th></tr></thead>
+        <tbody>${d.positions.map(p => `<tr class="click" onclick="location.hash='#/accounts/${p.account_id}'"><td>${esc(p.account)} <span class="muted small">${esc(p.institution)}</span></td>
+        <td class="n">${fmtQty(p.quantity)}</td><td class="n">${fmtMoney(p.value)}</td><td class="n">${p.cost_basis != null ? delta(p.value - p.cost_basis) : '—'}</td></tr>`).join('')}</tbody></table></div>
+      <div class="card scroll"><div class="card-head"><h2>Activity</h2></div>${activityTable(d.transactions, true)}</div>
+    </div>`;
+  bindSeg(main, 'arange', v => { state.account.range = v; route(); });
+  $('#cls-ovr').onchange = async e => { try { await api(`/api/securities/${id}`, {method: 'PATCH', body: {asset_class: e.target.value}}); toast('Asset class updated'); route(); } catch (err) { toast(err.message); } };
+  const labels = h.days.slice(i0);
+  lineChart('c-asset-v', labels, [{label: 'Value', data: h.values.slice(i0), color: classColor(s.effective_class), fill: true}]);
+  lineChart('c-asset-q', labels, [{label: 'Quantity', data: h.quantity.slice(i0), color: css('--s1'), stepped: true}], {money: false});
+}
+
+// ── Activity ──────────────────────────────────────────────────────────────────
+function activityTable(rows, showAccount = true) {
+  if (!rows.length) return '<div class="muted">No activity.</div>';
+  return `<table><thead><tr><th>Date</th><th>Description</th>${showAccount ? '<th>Account</th>' : ''}<th class="n">Quantity</th><th class="n">Price</th><th class="n">Cash</th></tr></thead><tbody>
+    ${rows.map(t => `<tr><td class="small nowrap">${fmtDate(t.day)}</td>
+      <td>${t.ticker ? `<a href="#/assets/${t.security_id}" class="tick">${esc(t.ticker)}</a> ` : ''}${esc(t.name)} <span class="pill">${esc(t.bucket || t.subtype || t.type)}</span></td>
+      ${showAccount ? `<td class="small muted">${esc(t.account || '')}</td>` : ''}
+      <td class="n">${t.quantity != null ? fmtQty(t.quantity) : ''}</td><td class="n">${t.price != null ? fmtMoney(t.price, 2) : ''}</td>
+      <td class="n">${delta(-t.amount)}</td></tr>`).join('')}</tbody></table>`;
+}
+const BUCKET_COLORS = {Deposits: '--s3', Withdrawals: '--s2', Buys: '--s1', Sells: '--s7', Income: '--s6', Fees: '--s8', Other: '--s-other'};
+async function viewActivity(main) {
+  const st = state.activity;
+  const qs = new URLSearchParams({limit: 300});
+  if (st.account_id) qs.set('account_id', st.account_id);
+  if (st.kind) qs.set('kind', st.kind);
+  if (st.q) qs.set('q', st.q);
+  const [d, {accounts}] = await Promise.all([api('/api/activity?' + qs), api('/api/accounts')]);
+  const months = d.by_month.slice(-24);
+  const used = d.buckets.filter(b => d.totals[b]);
+  main.innerHTML = `
+    <div class="toolbar"><div><h1>Activity</h1><div class="sub">${d.total} transactions</div></div><div class="spacer"></div>
+      <button class="btn" id="add-txn">+ Manual entry</button></div>
+    <div class="toolbar">
+      <select id="f-acct"><option value="">All accounts</option>${accounts.map(a => `<option value="${a.id}" ${String(a.id) === String(st.account_id) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+      <select id="f-kind"><option value="">All types</option>${d.buckets.map(b => `<option ${b === st.kind ? 'selected' : ''}>${b}</option>`).join('')}</select>
+      <input id="f-q" placeholder="Search ticker or description" value="${esc(st.q)}">
+    </div>
+    <div class="grid g4" style="margin-bottom:16px">${used.slice(0, 4).map(b => `<div class="card tile"><div class="label"><span class="dot" style="background:${css(BUCKET_COLORS[b])}"></span>${b}</div><div class="value">${fmtMoney(d.totals[b])}</div></div>`).join('')}</div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card"><div class="card-head"><h2>Cash moved per month</h2></div><div class="chart"><canvas id="c-act"></canvas></div></div>
+      <div class="card"><div class="card-head"><h2>Dividends & interest per month</h2></div><div class="chart"><canvas id="c-inc"></canvas></div></div>
+    </div>
+    <div class="card scroll">${activityTable(d.rows)}${d.total > d.rows.length ? `<div class="small muted" style="margin-top:8px">Showing ${d.rows.length} of ${d.total}. Narrow the filters to see more.</div>` : ''}</div>`;
+  $('#f-acct').onchange = e => { st.account_id = e.target.value; route(); };
+  $('#f-kind').onchange = e => { st.kind = e.target.value; route(); };
+  let timer; $('#f-q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { st.q = e.target.value; route(); }, 350); };
+  $('#add-txn').onclick = () => dialog(`<h2>Add an activity entry</h2>
+    <label>Account<select name="account_id">${accounts.filter(a => !a.closed_on).map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
+    <div class="row"><label>Date<input type="date" name="day" required value="${ME.today}" max="${ME.today}"></label>
+    <label>Type<select name="kind"><option value="deposit">Deposit</option><option value="withdrawal">Withdrawal</option><option value="dividend">Dividend</option>
+      <option value="interest">Interest</option><option value="buy">Buy</option><option value="sell">Sell</option><option value="fee">Fee</option></select></label></div>
+    <label>Description<input name="name" required maxlength="200"></label>
+    <label>Amount<input name="amount" required inputmode="decimal" placeholder="positive number"></label>`,
+  f => {
+    const amt = Math.abs(numOrNull(f.amount));
+    const map = {deposit: ['cash', 'deposit', -amt], withdrawal: ['cash', 'withdrawal', amt], dividend: ['cash', 'dividend', -amt],
+      interest: ['cash', 'interest', -amt], buy: ['buy', 'buy', amt], sell: ['sell', 'sell', -amt], fee: ['fee', 'account fee', amt]};
+    const [type, subtype, amount] = map[f.kind];
+    return api('/api/activity', {method: 'POST', body: {account_id: +f.account_id, day: f.day, name: f.name, type, subtype, amount}});
+  });
+  const labels = months.map(m => periodLabel(m.month, 'monthly'));
+  barChart('c-act', labels, used.filter(b => b !== 'Income').map(b => ({label: b, data: months.map(m => m[b] || 0), color: css(BUCKET_COLORS[b])})), {legend: true});
+  barChart('c-inc', labels, [{label: 'Income', data: months.map(m => m.Income || 0), color: css('--s6')}]);
+}
+
+// ── Connections (Plaid) ───────────────────────────────────────────────────────
+const PLAID_KEY = 'portfolio.plaidLink.v1';
+async function viewConnections(main) {
+  const d = await api('/api/plaid/items');
+  main.innerHTML = `
+    <div class="toolbar"><div><h1>Connections</h1><div class="sub">Linked institutions sync every few hours.</div></div><div class="spacer"></div>
+      ${d.enabled ? '<button class="btn primary" id="connect">+ Connect an institution</button>' : ''}</div>
+    ${!d.enabled ? '<div class="banner">Plaid is not configured on this server (PLAID_CLIENT_ID, PLAID_SECRET, PLAID_TOKEN_KEY). Manual accounts still work.</div>' : ''}
+    ${d.items.length ? `<div class="card scroll"><table><thead><tr><th>Institution</th><th>Status</th><th class="n">Accounts</th><th>Last synced</th><th></th></tr></thead><tbody>
+      ${d.items.map(i => `<tr><td>${esc(i.institution_name || 'Institution')}</td>
+        <td>${i.status === 'ok' ? '<span class="pill">✓ ok</span>' : `<span class="pill warn">⚠ ${esc(i.status === 'login_required' ? 'sign-in needed' : 'error')}</span> <span class="small muted">${esc(i.error_code || '')}</span>`}</td>
+        <td class="n">${i.accounts}</td><td class="small muted">${i.last_synced_at ? new Date(i.last_synced_at).toLocaleString() : 'never'}</td>
+        <td class="n">${!d.enabled ? '' : i.status === 'login_required' ? `<button class="btn" data-relink="${i.id}">Reconnect</button>` : `<button class="btn" data-sync="${i.id}">Sync now</button>`}
+          <button class="btn danger" data-remove="${i.id}">Disconnect</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty">No institutions linked yet.</div>'}`;
+  const c = $('#connect'); if (c) c.onclick = () => openPlaid();
+  main.querySelectorAll('[data-sync]').forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Syncing…';
+    try { const r = await api(`/api/plaid/items/${b.dataset.sync}/sync`, {method: 'POST'}); toast(`Synced ${r.accounts} accounts, ${r.holdings} holdings`); } catch (e) { toast(e.message); }
+    route();
+  });
+  main.querySelectorAll('[data-relink]').forEach(b => b.onclick = () => openPlaid(+b.dataset.relink));
+  main.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
+    if (!confirm('Disconnect this institution? Its accounts stay as closed accounts with their history.')) return;
+    try { await api(`/api/plaid/items/${b.dataset.remove}`, {method: 'DELETE'}); route(); } catch (e) { toast(e.message); }
+  });
+}
+function loadPlaid() {
+  return new Promise((res, rej) => {
+    if (window.Plaid) return res();
+    const s = document.createElement('script');
+    s.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+    s.onload = res; s.onerror = () => rej(new Error('Could not load Plaid Link'));
+    document.head.appendChild(s);
+  });
+}
+async function openPlaid(itemId = null, resume = null) {
+  try {
+    await loadPlaid();
+    const token = resume?.token || (await api('/api/plaid/link-token', {method: 'POST', body: {item_id: itemId}})).link_token;
+    try { localStorage.setItem(PLAID_KEY, JSON.stringify({token, itemId})); } catch (_) {}
+    const handler = Plaid.create({
+      token, receivedRedirectUri: resume ? location.href : undefined,
+      onSuccess: async (publicToken, meta) => {
+        localStorage.removeItem(PLAID_KEY);
+        history.replaceState(null, '', '/#/connections');
+        toast('Connected. Importing…');
+        try {
+          if (itemId) await api(`/api/plaid/items/${itemId}/reconnected`, {method: 'POST'});
+          else await api('/api/plaid/exchange', {method: 'POST', body: {public_token: publicToken, institution_name: meta?.institution?.name || ''}});
+          toast('Imported');
+        } catch (e) { toast(e.message); }
+        location.hash = '#/connections'; route();
+      },
+      onExit: err => { localStorage.removeItem(PLAID_KEY); if (err) toast(err.display_message || err.error_message || 'Plaid Link closed'); },
+    });
+    handler.open();
+  } catch (e) { toast(e.message); }
+}
+function resumePlaidOAuth() {
+  if (!new URLSearchParams(location.search).get('oauth_state_id')) return;
+  let saved = null; try { saved = JSON.parse(localStorage.getItem(PLAID_KEY)); } catch (_) {}
+  if (saved?.token) openPlaid(saved.itemId, saved);
+}
+
+// ── Start ─────────────────────────────────────────────────────────────────────
+(async () => {
+  try { ME = await api('/api/me'); } catch (e) { $('#main').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  $('#who').textContent = ME.email === 'local@localhost' ? 'local dev' : ME.email;
+  await route();
+  resumePlaidOAuth();
+})();
+</script>
+</body>
+</html>
