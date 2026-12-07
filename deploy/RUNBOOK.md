@@ -51,21 +51,25 @@ PLAID_SECRET=<same as Spending, production>
 PLAID_ENV=production
 PLAID_TOKEN_KEY=<python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())'>
 PLAID_REDIRECT_URI=https://portfolio.jim-greco.com/
-VIRTUAL_HOST=portfolio.jim-greco.com
-VIRTUAL_PORT=8793
-LETSENCRYPT_HOST=portfolio.jim-greco.com
 ```
+
+Google and Plaid credentials are Spending's (copied from `~/deploy/.env` on the
+host); the Google client needs this app's redirect URI added (step 1).
 
 **Copy `PLAID_TOKEN_KEY` into your password manager.** The database (and so
 every backup) holds Plaid access tokens only encrypted with it; without it,
 each institution has to be linked again. Use a new key, not Spending's.
 
+The migrator password is not kept: to run a later migration, set a new one
+(`ALTER ROLE portfolio_migrator PASSWORD ...`) for that run.
+
 ## 4. Service, proxy, first start
 
 1. Merge the consolidated-deploy PR that adds the `portfolio` service
    (profile `portfolio`, overlay `~/deploy/portfolio.compose.yml`).
-2. DNS: an A record for `portfolio.jim-greco.com` to the host. nginx-proxy
-   routes it from `VIRTUAL_HOST` and issues the certificate.
+2. DNS (Cloudflare): an A record for `portfolio.jim-greco.com` to the host.
+   Nginx Proxy Manager: a proxy host `portfolio.jim-greco.com` → `portfolio:8793`
+   (http), with a Let's Encrypt certificate and Force SSL, like journal's.
 3. Start once by hand (the release engine only replaces running services):
    `PORTFOLIO_IMAGE=ghcr.io/jimgreco/portfolio_tracker:<sha> docker-compose -f docker-compose.yml -f portfolio.compose.yml --profile portfolio up -d --no-deps portfolio`
 4. `curl -s https://portfolio.jim-greco.com/health` → `{"ok":true,"db":true,…}`.
