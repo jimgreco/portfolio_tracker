@@ -1,0 +1,71 @@
+# Portfolio — CLAUDE.md
+
+Investment and net worth tracker. FastAPI + PostgreSQL + one static page
+(`webapp/index.html`, Chart.js from a CDN). Follows the shared app standard
+(`~/code/deploy/docs/APP_STANDARD.md`): app key `portfolio`, repo
+`jimgreco/portfolio_tracker`, server-only.
+
+## Layout
+
+```
+webapp/
+  app.py            API, auth, Plaid sync, scheduler (one uvicorn worker)
+  plaid_client.py   Plaid HTTP calls and row mapping; no database access
+  history.py        pure history math (carry-forward, resampling, flows)
+  migrate.py        applies db/NNN_*.sql; never run by the server in production
+  db/               migrations, applied once each, in order
+  index.html        the whole UI (hash routes: #/, #/networth, #/accounts/:id,
+                    #/assets/:id, #/activity, #/connections)
+  seed_demo.py      LOCAL_DEV only: two years of simulated data through the real sync code
+  tests/            unittest; API tests need PORTFOLIO_TEST_DATABASE_URL
+deploy/             provision.sql and RUNBOOK.md for the host
+```
+
+## Data model
+
+- `account_values(account_id, day, value)` is the history. Values carry
+  forward between observations; an account counts 0 before its first value and
+  after `closed_on`. Liabilities count negative. Plaid syncs write today's
+  value; manual values can be added for any past day (backfill from statements).
+- `holdings` is current positions; `holding_values` snapshots an account's
+  whole position list on each sync or edit day. A position missing from a later
+  snapshot was sold (0); positions are never carried forward one by one.
+- Asset class history splits each account's value by its latest snapshot mix.
+- `investment_transactions.amount` uses Plaid's sign: positive = cash out.
+  Deposits and withdrawals (cash/transfer subtypes) feed "What moved it"; an
+  account's first value, and its drop when closed, count as "accounts added or
+  closed", not market movement.
+- Manual holdings with a ticker follow the latest close of a linked security
+  with the same ticker.
+- Disconnecting an institution keeps its accounts, closed as of yesterday.
+
+## Running locally
+
+```bash
+createdb portfolio            # any Postgres
+cd webapp
+LOCAL_DEV=true DATABASE_URL=postgresql://localhost/portfolio python seed_demo.py   # optional demo data
+LOCAL_DEV=true DATABASE_URL=postgresql://localhost/portfolio python -m uvicorn app:app --reload --port 8010
+```
+
+`LOCAL_DEV=true` skips Google sign-in and runs migrations at startup. Plaid is
+off unless `PLAID_CLIENT_ID`, `PLAID_SECRET` and `PLAID_TOKEN_KEY` are set
+(`PLAID_ENV=sandbox` for the sandbox).
+
+## Tests
+
+```bash
+cd webapp
+PORTFOLIO_TEST_DATABASE_URL=postgresql://localhost/portfolio_test python -m unittest discover -s tests -v
+```
+
+## Rules
+
+- Mutating `/api/*` calls must send `X-Portfolio: 1` (the page does).
+- Never log Plaid tokens or secrets. Tokens are Fernet-encrypted at rest.
+- Schema changes: add `db/NNN_name.sql` (grant the runtime role in it), and
+  update `tables.json` in consolidated-deploy in the same change when tables
+  are added, dropped or renamed. Migrations are run by hand on the host
+  (deploy/RUNBOOK.md) before the release that needs them.
+- A merge to `main` releases. Put `[skip ci]` in the squash subject for
+  changes that must not release.

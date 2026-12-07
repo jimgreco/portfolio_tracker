@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "portfolio",
+      "runtimeExecutable": "/bin/bash",
+      "runtimeArgs": ["-c", "cd /Users/jgreco/code/portfolio/webapp && LC_ALL=en_US.UTF-8 LOCAL_DEV=true DATABASE_URL=${PORTFOLIO_DEV_DATABASE_URL:-postgresql://postgres@127.0.0.1:5440/portfolio} python3 -m uvicorn app:app --reload --port 8010"],
+      "port": 8010
+    }
+  ]
+}

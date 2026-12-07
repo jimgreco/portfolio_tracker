@@ -1,0 +1,5 @@
+tests
+seed_demo.py
+__pycache__
+*.pyc
+.env

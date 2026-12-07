@@ -1,0 +1,15 @@
+{
+  "app": "portfolio",
+  "image": "ghcr.io/jimgreco/portfolio_tracker",
+  "images": [
+    { "context": "webapp", "dockerfile": "webapp/Dockerfile", "build_args": { "APP_BUILD": "{sha}" } }
+  ],
+  "profile": "portfolio",
+  "services": {
+    "portfolio": {
+      "health": ["python", "-c", "import json,sys,urllib.request\nr=urllib.request.urlopen('http://127.0.0.1:8793/health',timeout=5)\nh=json.load(r)\nsys.exit(0 if h.get('ok') is True and h.get('db') is True and h.get('build')=='{sha}' else 1)\n"]
+    }
+  },
+  "interpolate_from_live": { "PORTFOLIO_IMAGE": "image:portfolio" },
+  "refuse_backwards": true
+}

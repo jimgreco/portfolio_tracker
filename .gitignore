@@ -1,0 +1,6 @@
+.env
+__pycache__/
+*.pyc
+.DS_Store
+webapp/version.json
+.claude/settings.local.json

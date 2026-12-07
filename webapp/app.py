@@ -1,0 +1,1262 @@
+#!/usr/bin/env python3
+"""Portfolio — investment accounts, holdings, activity and net worth history.
+
+FastAPI + PostgreSQL. Plaid brings in linked investment (and bank) accounts;
+manual accounts and holdings cover everything else.
+
+Auth: Google OAuth, limited to ALLOWED_EMAILS. LOCAL_DEV=true bypasses it with
+a local user and applies migrations on startup (never in production).
+"""
+import os
+import secrets
+import threading
+import time
+from collections import defaultdict
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Optional
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+import httpx
+import psycopg2
+import psycopg2.extras
+import psycopg2.pool
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from pydantic import BaseModel, Field
+
+import history
+import plaid_client
+from migrate import migration_files
+from plaid_client import ASSET_CLASSES, PlaidError
+
+load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
+
+# ── Configuration ────────────────────────────────────────────────────────────────
+DATABASE_URL = os.getenv('DATABASE_URL', 'postgresql://localhost/portfolio')
+LOCAL_DEV = os.getenv('LOCAL_DEV', 'false').lower() in ('true', '1', 'yes')
+APP_URL = os.getenv('APP_URL', 'http://localhost:8000').strip().rstrip('/')
+GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
+GOOGLE_CLIENT_SECRET = os.getenv('GOOGLE_CLIENT_SECRET', '')
+GOOGLE_CALLBACK_URL = f'{APP_URL}/auth/google/callback'
+ALLOWED_EMAILS = {e.strip().lower() for e in os.getenv('ALLOWED_EMAILS', '').split(',') if e.strip()}
+SECRET_KEY = os.getenv('SECRET_KEY') or secrets.token_hex(32)
+TZ = ZoneInfo(os.getenv('TZ_NAME', 'America/New_York'))
+APP_BUILD = os.getenv('APP_BUILD', 'dev')
+VERSION = open(os.path.join(os.path.dirname(__file__), 'VERSION')).read().strip()
+SESSION_MAX_AGE = 30 * 24 * 3600
+SYNC_HOURS = float(os.getenv('PLAID_SYNC_HOURS', '6'))
+SCHEDULER_SECONDS = 600
+
+MANUAL_CATEGORIES = ['Taxable', 'Retirement', 'Education & health', 'Cash', 'Real estate', 'Private',
+                     'Crypto', 'Vehicles', 'Other', 'Loans', 'Credit cards']
+CATEGORY_CLASS = {'Cash': 'Cash', 'Real estate': 'Real estate', 'Private': 'Private', 'Crypto': 'Crypto'}
+FLOW_SUBTYPES = {'deposit', 'withdrawal', 'contribution', 'transfer', 'distribution'}
+
+_signer = URLSafeTimedSerializer(SECRET_KEY)
+
+
+def today():
+    return datetime.now(TZ).date()
+
+
+def num(v):
+    if v is None:
+        return None
+    return float(v) if isinstance(v, Decimal) else v
+
+
+def clean(row):
+    out = {}
+    for k, v in dict(row).items():
+        if isinstance(v, Decimal):
+            v = float(v)
+        elif isinstance(v, (date, datetime)):
+            v = v.isoformat()
+        out[k] = v
+    return out
+
+
+# ── Database ─────────────────────────────────────────────────────────────────────
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _get_pool():
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = psycopg2.pool.ThreadedConnectionPool(1, 8, DATABASE_URL)
+    return _pool
+
+
+@contextmanager
+def db():
+    conn = _get_pool().getconn()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        _get_pool().putconn(conn)
+
+
+@contextmanager
+def cursor():
+    with db() as conn:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            yield cur
+
+
+def schema_ready():
+    try:
+        with cursor() as cur:
+            cur.execute('SELECT name FROM app_schema_versions')
+            applied = {r['name'] for r in cur.fetchall()}
+        return set(migration_files()) <= applied
+    except Exception:
+        return False
+
+
+# ── App, middleware ──────────────────────────────────────────────────────────────
+app = FastAPI(title='Portfolio', version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware('http')
+async def guard(request: Request, call_next):
+    # Mutating API calls must carry a header a cross-site form cannot set.
+    if (request.method not in ('GET', 'HEAD', 'OPTIONS') and request.url.path.startswith('/api/')
+            and request.headers.get('x-portfolio') != '1'):
+        return JSONResponse({'detail': 'Missing X-Portfolio header'}, status_code=403)
+    response = await call_next(request)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'same-origin'
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.on_event('startup')
+def startup():
+    if os.environ.get('MIGRATION_DATABASE_URL'):
+        raise RuntimeError('Remove MIGRATION_DATABASE_URL from the runtime environment.')
+    if LOCAL_DEV:
+        import migrate
+        migrate.migrate(DATABASE_URL)
+    elif not ALLOWED_EMAILS:
+        print('[warn] ALLOWED_EMAILS is empty: nobody can sign in')
+    if not schema_ready():
+        print('[warn] database schema is behind; run migrate.py')
+    if plaid_client.enabled():
+        threading.Thread(target=_scheduler, daemon=True).start()
+
+
+@app.get('/health')
+def health():
+    ok = schema_ready()
+    return JSONResponse({'ok': ok, 'db': ok, 'build': APP_BUILD, 'version': VERSION},
+                        status_code=200 if ok else 503)
+
+
+@app.get('/api/version')
+def version():
+    return {'build': APP_BUILD, 'version': VERSION}
+
+
+# ── Auth ─────────────────────────────────────────────────────────────────────────
+def _local_user():
+    with cursor() as cur:
+        cur.execute("""INSERT INTO users (google_id, email, name) VALUES ('local', 'local@localhost', 'Local Dev')
+                       ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
+                       RETURNING id, email, name, picture""")
+        return dict(cur.fetchone())
+
+
+def current_user(request: Request) -> dict:
+    if LOCAL_DEV:
+        return _local_user()
+    token = request.cookies.get('session')
+    if not token:
+        raise HTTPException(401, 'Not signed in')
+    try:
+        uid = _signer.loads(token, max_age=SESSION_MAX_AGE)['uid']
+    except (BadSignature, SignatureExpired, KeyError, TypeError):
+        raise HTTPException(401, 'Session expired')
+    with cursor() as cur:
+        cur.execute('SELECT id, email, name, picture FROM users WHERE id = %s', (uid,))
+        user = cur.fetchone()
+    if not user or user['email'].lower() not in ALLOWED_EMAILS:
+        raise HTTPException(401, 'Not signed in')
+    return dict(user)
+
+
+@app.get('/auth/login')
+def auth_login():
+    if LOCAL_DEV:
+        return RedirectResponse('/', status_code=302)
+    if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
+        raise HTTPException(500, 'Google sign-in is not configured')
+    state = secrets.token_urlsafe(24)
+    params = {'client_id': GOOGLE_CLIENT_ID, 'redirect_uri': GOOGLE_CALLBACK_URL, 'response_type': 'code',
+              'scope': 'openid email profile', 'prompt': 'select_account', 'state': state}
+    resp = RedirectResponse('https://accounts.google.com/o/oauth2/v2/auth?' + urlencode(params), status_code=302)
+    resp.set_cookie('oauth_state', state, max_age=600, httponly=True, samesite='lax',
+                    secure=APP_URL.startswith('https://'))
+    return resp
+
+
+@app.get('/auth/google/callback')
+async def auth_callback(request: Request, code: Optional[str] = None, state: Optional[str] = None,
+                        error: Optional[str] = None):
+    if error or not code:
+        raise HTTPException(400, 'Google sign-in was cancelled or failed')
+    expected = request.cookies.get('oauth_state')
+    if not expected or not state or not secrets.compare_digest(expected, state):
+        raise HTTPException(400, 'Sign-in expired; try again')
+    async with httpx.AsyncClient(timeout=15) as client:
+        tok = await client.post('https://oauth2.googleapis.com/token', data={
+            'code': code, 'client_id': GOOGLE_CLIENT_ID, 'client_secret': GOOGLE_CLIENT_SECRET,
+            'redirect_uri': GOOGLE_CALLBACK_URL, 'grant_type': 'authorization_code'})
+        if tok.status_code != 200:
+            raise HTTPException(400, 'Google sign-in failed')
+        info = (await client.get('https://www.googleapis.com/oauth2/v2/userinfo',
+                                 headers={'Authorization': f"Bearer {tok.json()['access_token']}"})).json()
+    email = (info.get('email') or '').lower()
+    if not info.get('verified_email') or email not in ALLOWED_EMAILS:
+        return HTMLResponse('<p>This portfolio is private.</p>', status_code=403)
+    with cursor() as cur:
+        cur.execute("""INSERT INTO users (google_id, email, name, picture) VALUES (%s, %s, %s, %s)
+                       ON CONFLICT (email) DO UPDATE SET google_id = EXCLUDED.google_id, name = EXCLUDED.name,
+                           picture = EXCLUDED.picture
+                       RETURNING id""", (info['id'], email, info.get('name', ''), info.get('picture')))
+        uid = cur.fetchone()['id']
+    resp = RedirectResponse('/', status_code=302)
+    resp.set_cookie('session', _signer.dumps({'uid': uid}), max_age=SESSION_MAX_AGE, httponly=True,
+                    samesite='lax', secure=APP_URL.startswith('https://'))
+    resp.delete_cookie('oauth_state')
+    return resp
+
+
+@app.post('/auth/logout')
+def auth_logout():
+    resp = RedirectResponse('/', status_code=302)
+    resp.delete_cookie('session')
+    return resp
+
+
+@app.get('/api/me')
+def me(user: dict = Depends(current_user)):
+    return {**user, 'plaid_enabled': plaid_client.enabled(), 'plaid_env': plaid_client.plaid_env(),
+            'today': today().isoformat(), 'asset_classes': ASSET_CLASSES, 'categories': MANUAL_CATEGORIES}
+
+
+# ── Snapshots ────────────────────────────────────────────────────────────────────
+def snapshot_holdings(cur, account_id, day, value_source):
+    """Write the account's whole position list and its total as of `day`."""
+    cur.execute('DELETE FROM holding_values WHERE account_id = %s AND day = %s', (account_id, day))
+    cur.execute("""INSERT INTO holding_values (account_id, security_id, day, quantity, value)
+                   SELECT account_id, security_id, %s, quantity, value FROM holdings WHERE account_id = %s""",
+                (day, account_id))
+    if value_source == 'holdings':
+        cur.execute('SELECT COALESCE(SUM(value), 0) AS total, COUNT(*) AS n FROM holdings WHERE account_id = %s',
+                    (account_id,))
+        row = cur.fetchone()
+        if row['n']:
+            set_value(cur, account_id, day, row['total'], 'holdings')
+
+
+def set_value(cur, account_id, day, value, source):
+    cur.execute("""INSERT INTO account_values (account_id, day, value, source) VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (account_id, day) DO UPDATE SET value = EXCLUDED.value, source = EXCLUDED.source""",
+                (account_id, day, value, source))
+
+
+def refresh_manual_prices(cur, user_id):
+    """Manual holdings with a ticker follow the latest close Plaid reports for it."""
+    cur.execute("""
+        WITH latest AS (
+            SELECT DISTINCT ON (upper(ticker)) upper(ticker) AS t, close_price, close_price_as_of
+            FROM securities WHERE plaid_security_id IS NOT NULL AND ticker IS NOT NULL AND close_price IS NOT NULL
+            ORDER BY upper(ticker), close_price_as_of DESC NULLS LAST)
+        UPDATE securities s SET close_price = l.close_price, close_price_as_of = l.close_price_as_of, updated_at = NOW()
+        FROM latest l
+        WHERE s.user_id = %s AND s.plaid_security_id IS NULL AND upper(s.ticker) = l.t
+          AND (s.close_price_as_of IS NULL OR l.close_price_as_of > s.close_price_as_of)
+        RETURNING s.id""", (user_id,))
+    changed = [r['id'] for r in cur.fetchall()]
+    if not changed:
+        return
+    cur.execute("""UPDATE holdings h SET price = s.close_price, value = round(h.quantity * s.close_price, 2),
+                       price_as_of = s.close_price_as_of, updated_at = NOW()
+                   FROM securities s WHERE s.id = h.security_id AND s.id = ANY(%s)
+                   RETURNING h.account_id""", (changed,))
+    for account_id in {r['account_id'] for r in cur.fetchall()}:
+        snapshot_holdings(cur, account_id, today(), 'holdings')
+
+
+# ── Plaid sync ───────────────────────────────────────────────────────────────────
+def _upsert_security(cur, s):
+    cur.execute("""
+        INSERT INTO securities (plaid_security_id, ticker, name, type, asset_class, close_price, close_price_as_of, currency)
+        VALUES (%(plaid_security_id)s, %(ticker)s, %(name)s, %(type)s, %(asset_class)s, %(close_price)s,
+                %(close_price_as_of)s, %(currency)s)
+        ON CONFLICT (plaid_security_id) DO UPDATE SET ticker = EXCLUDED.ticker, name = EXCLUDED.name,
+            type = EXCLUDED.type, asset_class = EXCLUDED.asset_class,
+            close_price = COALESCE(EXCLUDED.close_price, securities.close_price),
+            close_price_as_of = COALESCE(EXCLUDED.close_price_as_of, securities.close_price_as_of),
+            currency = EXCLUDED.currency, updated_at = NOW()
+        RETURNING id""", s)
+    return cur.fetchone()['id']
+
+
+def sync_item(item_db_id):
+    """Pull balances, holdings and investment transactions for one connection."""
+    with cursor() as cur:
+        cur.execute('SELECT * FROM plaid_items WHERE id = %s', (item_db_id,))
+        item = cur.fetchone()
+    if not item:
+        return
+    day = today()
+    try:
+        token = plaid_client.decrypt_token(item['access_token'])
+        accounts, holdings, securities = plaid_client.get_holdings(token)
+        txns, txn_secs, window = [], [], None
+        has_investments = any((a.get('type') == 'investment') for a in accounts)
+        if has_investments:
+            window = plaid_client.transactions_window(item['txns_synced_through'], day)
+            try:
+                txns, txn_secs = plaid_client.get_investment_transactions(token, *window)
+            except PlaidError as exc:
+                if exc.code not in plaid_client.NOT_READY_CODES | plaid_client.NO_INVESTMENTS_CODES:
+                    raise
+                window = None
+    except PlaidError as exc:
+        status = 'login_required' if exc.code in plaid_client.RELINK_CODES else 'error'
+        with cursor() as cur:
+            cur.execute("""UPDATE plaid_items SET status = %s, error_code = %s, last_attempt_at = NOW()
+                           WHERE id = %s""", (status, exc.code, item_db_id))
+        return {'ok': False, 'error': exc.code}
+
+    with cursor() as cur:
+        sec_ids = {}
+        for s in securities + txn_secs:
+            row = plaid_client.security_row(s)
+            if row and row['plaid_security_id'] not in sec_ids:
+                sec_ids[row['plaid_security_id']] = _upsert_security(cur, row)
+        acct_ids = {}
+        for a in accounts:
+            kind = plaid_client.account_kind(a)
+            cur.execute("""
+                INSERT INTO accounts (user_id, source, plaid_item_id, plaid_account_id, name, official_name,
+                    institution, mask, type, subtype, kind, category, currency)
+                VALUES (%s, 'plaid', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (plaid_account_id) DO UPDATE SET plaid_item_id = EXCLUDED.plaid_item_id,
+                    official_name = EXCLUDED.official_name, institution = EXCLUDED.institution, mask = EXCLUDED.mask,
+                    type = EXCLUDED.type, subtype = EXCLUDED.subtype, kind = EXCLUDED.kind, closed_on = NULL
+                RETURNING id""",
+                (item['user_id'], item_db_id, a['account_id'], a.get('name') or 'Account', a.get('official_name'),
+                 item['institution_name'], a.get('mask'), a.get('type') or 'other', a.get('subtype'), kind,
+                 plaid_client.account_category(a), (a.get('balances') or {}).get('iso_currency_code') or 'USD'))
+            acct_ids[a['account_id']] = cur.fetchone()['id']
+        by_account = defaultdict(list)
+        for h in holdings:
+            row = plaid_client.holding_row(h)
+            if row and row['account_id'] in acct_ids and row['security_id'] in sec_ids:
+                by_account[row['account_id']].append(row)
+        for a in accounts:
+            aid = acct_ids[a['account_id']]
+            rows = by_account.get(a['account_id'], [])
+            if a.get('type') == 'investment' or rows:
+                cur.execute('DELETE FROM holdings WHERE account_id = %s', (aid,))
+                merged = {}
+                for r in rows:  # Plaid can split one security into lots
+                    key = sec_ids[r['security_id']]
+                    m = merged.setdefault(key, {'quantity': 0.0, 'value': 0.0, 'cost_basis': None,
+                                                'price': r['price'], 'price_as_of': r['price_as_of']})
+                    m['quantity'] += r['quantity']
+                    m['value'] += r['value']
+                    if r['cost_basis'] is not None:
+                        m['cost_basis'] = (m['cost_basis'] or 0) + r['cost_basis']
+                for sid, m in merged.items():
+                    cur.execute("""INSERT INTO holdings (account_id, security_id, quantity, price, value, cost_basis, price_as_of)
+                                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                                (aid, sid, m['quantity'], m['price'], round(m['value'], 2), m['cost_basis'],
+                                 m['price_as_of']))
+                snapshot_holdings(cur, aid, day, 'sync')
+            value = plaid_client.account_value(a)
+            if value is not None:
+                set_value(cur, aid, day, value, 'sync')
+        for t in txns:
+            row = plaid_client.transaction_row(t)
+            if not row or row['account_id'] not in acct_ids:
+                continue
+            row['account_id'] = acct_ids[row['account_id']]
+            row['security_id'] = sec_ids.get(row['security_id'])
+            cur.execute("""
+                INSERT INTO investment_transactions (account_id, plaid_transaction_id, security_id, day, name, type,
+                    subtype, quantity, price, amount, fees, source)
+                VALUES (%(account_id)s, %(plaid_transaction_id)s, %(security_id)s, %(day)s, %(name)s, %(type)s,
+                    %(subtype)s, %(quantity)s, %(price)s, %(amount)s, %(fees)s, 'plaid')
+                ON CONFLICT (plaid_transaction_id) DO UPDATE SET security_id = EXCLUDED.security_id, day = EXCLUDED.day,
+                    name = EXCLUDED.name, type = EXCLUDED.type, subtype = EXCLUDED.subtype,
+                    quantity = EXCLUDED.quantity, price = EXCLUDED.price, amount = EXCLUDED.amount, fees = EXCLUDED.fees
+                """, row)
+        refresh_manual_prices(cur, item['user_id'])
+        cur.execute("""UPDATE plaid_items SET status = 'ok', error_code = NULL, last_attempt_at = NOW(),
+                           last_synced_at = NOW(), txns_synced_through = COALESCE(%s, txns_synced_through)
+                       WHERE id = %s""", (window[1] if window else None, item_db_id))
+    return {'ok': True, 'accounts': len(accounts), 'holdings': len(holdings), 'transactions': len(txns)}
+
+
+def _scheduler():
+    time.sleep(20)
+    while True:
+        try:
+            with cursor() as cur:
+                cur.execute("""UPDATE plaid_items SET last_attempt_at = NOW()
+                               WHERE id = (SELECT id FROM plaid_items
+                                           WHERE status <> 'login_required'
+                                             AND (last_attempt_at IS NULL OR last_attempt_at < NOW() - %s * INTERVAL '1 hour')
+                                           ORDER BY last_attempt_at NULLS FIRST LIMIT 1
+                                           FOR UPDATE SKIP LOCKED)
+                               RETURNING id""", (SYNC_HOURS,))
+                row = cur.fetchone()
+            if row:
+                sync_item(row['id'])
+                continue
+        except Exception as exc:  # never let the loop die; never log secrets
+            print(f'[sync] scheduler error: {type(exc).__name__}')
+        time.sleep(SCHEDULER_SECONDS)
+
+
+def _require_plaid():
+    if not plaid_client.enabled():
+        raise HTTPException(503, 'Plaid is not configured on this server')
+
+
+def _own_item(cur, user_id, item_id):
+    cur.execute('SELECT * FROM plaid_items WHERE id = %s AND user_id = %s', (item_id, user_id))
+    item = cur.fetchone()
+    if not item:
+        raise HTTPException(404, 'Connection not found')
+    return item
+
+
+@app.get('/api/plaid/items')
+def plaid_items(user: dict = Depends(current_user)):
+    with cursor() as cur:
+        cur.execute("""SELECT i.id, i.institution_name, i.status, i.error_code, i.last_synced_at, i.last_attempt_at,
+                              i.created_at, COUNT(a.id) AS accounts
+                       FROM plaid_items i LEFT JOIN accounts a ON a.plaid_item_id = i.id
+                       WHERE i.user_id = %s GROUP BY i.id ORDER BY i.institution_name, i.id""", (user['id'],))
+        return {'enabled': plaid_client.enabled(), 'items': [clean(r) for r in cur.fetchall()]}
+
+
+class LinkBody(BaseModel):
+    item_id: Optional[int] = None
+
+
+@app.post('/api/plaid/link-token')
+def plaid_link_token(body: LinkBody, user: dict = Depends(current_user)):
+    _require_plaid()
+    access = None
+    if body.item_id:
+        with cursor() as cur:
+            access = plaid_client.decrypt_token(_own_item(cur, user['id'], body.item_id)['access_token'])
+    try:
+        return {'link_token': plaid_client.create_link_token(user['id'], access)}
+    except PlaidError as exc:
+        raise HTTPException(502, f'Plaid: {exc.message}')
+
+
+class ExchangeBody(BaseModel):
+    public_token: str = Field(min_length=1, max_length=500)
+    institution_name: str = Field(default='', max_length=200)
+
+
+@app.post('/api/plaid/exchange')
+def plaid_exchange(body: ExchangeBody, user: dict = Depends(current_user)):
+    _require_plaid()
+    try:
+        access, item_id = plaid_client.exchange_public_token(body.public_token)
+    except PlaidError as exc:
+        raise HTTPException(502, f'Plaid: {exc.message}')
+    name = body.institution_name.strip() or plaid_client.institution_name(access)
+    with cursor() as cur:
+        cur.execute("""INSERT INTO plaid_items (user_id, item_id, access_token, institution_name, last_attempt_at)
+                       VALUES (%s, %s, %s, %s, NOW())
+                       ON CONFLICT (item_id) DO UPDATE SET access_token = EXCLUDED.access_token, status = 'ok'
+                       RETURNING id""", (user['id'], item_id, plaid_client.encrypt_token(access), name))
+        db_id = cur.fetchone()['id']
+    return {'id': db_id, 'sync': sync_item(db_id)}
+
+
+@app.post('/api/plaid/items/{item_id}/sync')
+def plaid_sync(item_id: int, user: dict = Depends(current_user)):
+    _require_plaid()
+    with cursor() as cur:
+        _own_item(cur, user['id'], item_id)
+    result = sync_item(item_id)
+    if not result['ok']:
+        raise HTTPException(502, f"Plaid: {result['error']}")
+    return result
+
+
+@app.post('/api/plaid/items/{item_id}/reconnected')
+def plaid_reconnected(item_id: int, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        _own_item(cur, user['id'], item_id)
+        cur.execute("UPDATE plaid_items SET status = 'ok', error_code = NULL WHERE id = %s", (item_id,))
+    return sync_item(item_id)
+
+
+@app.delete('/api/plaid/items/{item_id}')
+def plaid_remove(item_id: int, user: dict = Depends(current_user)):
+    """Disconnect. Its accounts stay as closed accounts (last counted
+    yesterday, so net worth drops today), keeping their history."""
+    with cursor() as cur:
+        item = _own_item(cur, user['id'], item_id)
+    if plaid_client.enabled():
+        try:
+            plaid_client.remove_item(plaid_client.decrypt_token(item['access_token']))
+        except PlaidError as exc:
+            if exc.code not in plaid_client.RELINK_CODES | {'TOKEN_KEY_MISMATCH', 'ITEM_NOT_FOUND'}:
+                raise HTTPException(502, f'Plaid: {exc.message}')
+    with cursor() as cur:
+        cur.execute("""UPDATE accounts SET closed_on = %s, plaid_account_id = NULL
+                       WHERE plaid_item_id = %s AND closed_on IS NULL""", (today() - timedelta(days=1), item_id))
+        cur.execute('DELETE FROM holdings WHERE account_id IN (SELECT id FROM accounts WHERE plaid_item_id = %s)',
+                    (item_id,))
+        cur.execute('DELETE FROM plaid_items WHERE id = %s', (item_id,))
+    return {'ok': True}
+
+
+# ── Loading the user's data ──────────────────────────────────────────────────────
+def load_accounts(cur, user_id, include_excluded=False):
+    cur.execute("""
+        SELECT a.*, i.status AS item_status, i.last_synced_at,
+               v.value AS current_value, v.day AS value_day,
+               (SELECT COUNT(*) FROM holdings h WHERE h.account_id = a.id) AS holdings_count
+        FROM accounts a
+        LEFT JOIN plaid_items i ON i.id = a.plaid_item_id
+        LEFT JOIN LATERAL (SELECT value, day FROM account_values WHERE account_id = a.id
+                           ORDER BY day DESC LIMIT 1) v ON TRUE
+        WHERE a.user_id = %s""" + ('' if include_excluded else ' AND a.included') +
+        ' ORDER BY a.closed_on NULLS FIRST, a.kind, a.institution, a.name', (user_id,))
+    return [dict(r) for r in cur.fetchall()]
+
+
+def load_observations(cur, account_ids):
+    obs = defaultdict(list)
+    if account_ids:
+        cur.execute("""SELECT account_id, day, value FROM account_values WHERE account_id = ANY(%s)
+                       ORDER BY account_id, day""", (list(account_ids),))
+        for r in cur.fetchall():
+            obs[r['account_id']].append((r['day'], float(r['value'])))
+    return obs
+
+
+def load_snapshots(cur, account_ids, by='class'):
+    """{account_id: {day: {key: value}}} where key is an asset class or security id."""
+    out = defaultdict(lambda: defaultdict(dict))
+    if not account_ids:
+        return out
+    cur.execute("""SELECT hv.account_id, hv.day, hv.security_id, hv.value,
+                          COALESCE(s.class_override, s.asset_class) AS cls
+                   FROM holding_values hv JOIN securities s ON s.id = hv.security_id
+                   WHERE hv.account_id = ANY(%s)""", (list(account_ids),))
+    for r in cur.fetchall():
+        key = r['cls'] if by == 'class' else r['security_id']
+        snap = out[r['account_id']][r['day']]
+        snap[key] = snap.get(key, 0.0) + float(r['value'])
+    return out
+
+
+def account_class(acct):
+    return CATEGORY_CLASS.get(acct['category'], 'Cash' if acct['type'] == 'depository' else 'Other')
+
+
+def entities_for(accounts):
+    return {a['id']: {'sign': -1 if a['kind'] == 'liability' else 1, 'closed_at': a['closed_on'],
+                      'account': a} for a in accounts}
+
+
+def net_worth_daily(cur, user_id, group='total'):
+    """(days, {group: [values]}) from the first observation to today."""
+    accounts = load_accounts(cur, user_id)
+    obs = load_observations(cur, [a['id'] for a in accounts])
+    start = history.first_day(obs) or today()
+    days = history.days_between(start, today())
+    ents = entities_for(accounts)
+    if group == 'asset_class':
+        return days, class_series(cur, accounts, obs, days)
+    keys = {
+        'total': lambda e: 'Net worth',
+        'account': lambda e: e['account']['id'],
+        'category': lambda e: e['account']['category'],
+        'kind': lambda e: 'Liabilities' if e['sign'] < 0 else 'Assets',
+        'institution': lambda e: e['account']['institution'] or 'Manual',
+    }
+    return days, history.grouped_daily(ents, obs, days, keys[group])
+
+
+def class_series(cur, accounts, obs, days):
+    """Assets by asset class per day: each account's value split by the class mix
+    of its latest holdings snapshot (or its own class when it has none)."""
+    assets = [a for a in accounts if a['kind'] == 'asset']
+    snaps = load_snapshots(cur, [a['id'] for a in assets])
+    out = defaultdict(lambda: [0.0] * len(days))
+    for a in assets:
+        values = history.carry_forward(obs.get(a['id'], []), days, a['closed_on'])
+        snap_days = sorted(snaps.get(a['id'], {}))
+        j, mix = 0, None
+        for i, d in enumerate(days):
+            while j < len(snap_days) and snap_days[j] <= d:
+                mix = snaps[a['id']][snap_days[j]]
+                j += 1
+            v = values[i]
+            if not v:
+                continue
+            total = sum(mix.values()) if mix else 0
+            if total > 0:
+                for cls, cv in mix.items():
+                    out[cls][i] += v * cv / total
+            else:
+                out[account_class(a)][i] += v
+    return {k: [round(x, 2) for x in vals] for k, vals in out.items()}
+
+
+def change_since(days, totals, start):
+    """Change in totals from the closing value on/before `start` to the latest."""
+    if not days:
+        return None
+    idx = max((i for i, d in enumerate(days) if d <= start), default=0)
+    base, now = totals[idx], totals[-1]
+    return {'change': round(now - base, 2), 'pct': None if not base else round((now - base) / abs(base) * 100, 2),
+            'since': days[idx].isoformat()}
+
+
+# ── Summary (portfolio view) ─────────────────────────────────────────────────────
+@app.get('/api/summary')
+def summary(user: dict = Depends(current_user)):
+    with cursor() as cur:
+        accounts = load_accounts(cur, user['id'])
+        days, groups = net_worth_daily(cur, user['id'], 'kind')
+        totals = [a + b for a, b in zip(groups.get('Assets', [0.0] * len(days)),
+                                       groups.get('Liabilities', [0.0] * len(days)))]
+        cur.execute("""
+            SELECT s.id, s.ticker, s.name, COALESCE(s.class_override, s.asset_class) AS asset_class,
+                   SUM(h.quantity) AS quantity, SUM(h.value) AS value, SUM(h.cost_basis) AS cost_basis,
+                   COUNT(*) FILTER (WHERE h.cost_basis IS NULL) AS missing_basis, MAX(s.close_price) AS price
+            FROM holdings h JOIN securities s ON s.id = h.security_id JOIN accounts a ON a.id = h.account_id
+            WHERE a.user_id = %s AND a.included AND a.closed_on IS NULL
+            GROUP BY s.id ORDER BY SUM(h.value) DESC""", (user['id'],))
+        positions = [clean(r) for r in cur.fetchall()]
+        cur.execute('SELECT id, institution_name, status, error_code FROM plaid_items WHERE user_id = %s AND status <> %s',
+                    (user['id'], 'ok'))
+        problems = [clean(r) for r in cur.fetchall()]
+    t = today()
+    live = [a for a in accounts if not a['closed_on']]
+    with_holdings = {a['id'] for a in live if a['holdings_count']}
+    by_class = defaultdict(float)
+    for p in positions:
+        by_class[p['asset_class']] += p['value'] or 0
+    for a in live:
+        if a['kind'] == 'asset' and a['id'] not in with_holdings and a['current_value']:
+            by_class[account_class(a)] += float(a['current_value'])
+    by_category, by_institution = defaultdict(float), defaultdict(float)
+    for a in live:
+        v = float(a['current_value'] or 0) * (-1 if a['kind'] == 'liability' else 1)
+        by_category[a['category']] += v
+        by_institution[a['institution'] or 'Manual'] += v
+    gain_rows = [p for p in positions if p['cost_basis'] is not None and not p['missing_basis']]
+    cost = sum(p['cost_basis'] for p in gain_rows)
+    gain = sum(p['value'] for p in gain_rows) - cost
+    assets = groups.get('Assets', [0.0])[-1] if days else 0
+    liabilities = -groups.get('Liabilities', [0.0])[-1] if days else 0
+    return {
+        'as_of': t.isoformat(),
+        'net_worth': round(totals[-1], 2) if totals else 0,
+        'assets': round(assets, 2), 'liabilities': round(liabilities, 2),
+        'invested': round(sum(p['value'] or 0 for p in positions), 2),
+        'changes': {k: change_since(days, totals, s) for k, s in {
+            '1D': t - timedelta(days=1), '1W': t - timedelta(days=7), '1M': t - timedelta(days=30),
+            'YTD': date(t.year - 1, 12, 31), '1Y': t - timedelta(days=365)}.items()},
+        'unrealized': {'cost_basis': round(cost, 2), 'gain': round(gain, 2),
+                       'pct': None if not cost else round(gain / cost * 100, 2),
+                       'covered_value': round(sum(p['value'] for p in gain_rows), 2)},
+        'allocation': {
+            'asset_class': sorted([{'name': k, 'value': round(v, 2)} for k, v in by_class.items() if v], key=lambda x: -x['value']),
+            'category': sorted([{'name': k, 'value': round(v, 2)} for k, v in by_category.items() if v], key=lambda x: -x['value']),
+            'institution': sorted([{'name': k, 'value': round(v, 2)} for k, v in by_institution.items() if v], key=lambda x: -x['value']),
+            'account': sorted([{'id': a['id'], 'name': a['name'], 'value': float(a['current_value'] or 0) * (-1 if a['kind'] == 'liability' else 1)}
+                               for a in live if a['current_value']], key=lambda x: -x['value']),
+        },
+        'top_holdings': positions[:15],
+        'problems': problems,
+        'spark': [round(v, 2) for v in totals[-90:]],
+    }
+
+
+# ── Net worth history ────────────────────────────────────────────────────────────
+@app.get('/api/networth')
+def networth(granularity: str = Query('daily', pattern='^(daily|weekly|monthly|annual)$'),
+             range: str = Query('ALL', alias='range', pattern='^(1M|3M|6M|YTD|1Y|3Y|5Y|ALL)$'),
+             group: str = Query('total', pattern='^(total|account|category|kind|institution|asset_class)$'),
+             user: dict = Depends(current_user)):
+    with cursor() as cur:
+        days, groups = net_worth_daily(cur, user['id'], group)
+        names = {}
+        if group == 'account':
+            cur.execute('SELECT id, name, institution FROM accounts WHERE user_id = %s', (user['id'],))
+            names = {r['id']: r['name'] for r in cur.fetchall()}
+        _, totals_g = net_worth_daily(cur, user['id'], 'total') if group != 'total' else (days, groups)
+    totals = totals_g.get('Net worth', [0.0] * len(days))
+    if not days:
+        return {'points': [], 'series': [], 'flows': []}
+    start = history.range_start(range, days[-1], days[0])
+    # Closing value of the period before the window, so the first change is real.
+    lo = max(0, next(i for i, d in enumerate(days) if d >= start) - 1)
+    idx = history.resample_index(days, granularity)
+    picks = [i for i in idx if i >= lo]
+    vals = [totals[i] for i in picks]
+    changes = history.with_changes(vals)
+    points = [{'day': days[i].isoformat(), 'period': history.period_key(days[i], granularity), 'value': round(totals[i], 2),
+               'change': c, 'pct': p} for i, (c, p) in zip(picks, changes)]
+    if granularity == 'daily' and len(points) > 1 and days[picks[0]] < start:
+        points = points[1:]
+    series = []
+    if group != 'total':
+        for key, vals_g in sorted(groups.items(), key=lambda kv: -abs(kv[1][-1])):
+            if not any(vals_g[i] for i in picks):
+                continue
+            series.append({'key': key, 'name': names.get(key, key) if group == 'account' else key,
+                           'values': [round(vals_g[i], 2) for i in picks[-len(points):]]})
+    return {'granularity': granularity, 'range': range, 'group': group, 'points': points, 'series': series}
+
+
+@app.get('/api/flows')
+def flows(granularity: str = Query('monthly', pattern='^(weekly|monthly|annual)$'),
+          range: str = Query('1Y', pattern='^(3M|6M|YTD|1Y|3Y|5Y|ALL)$'),
+          user: dict = Depends(current_user)):
+    """Change in net worth per period, split into net deposits and market movement,
+    plus investment income (dividends and interest) from linked activity."""
+    with cursor() as cur:
+        days, groups = net_worth_daily(cur, user['id'], 'total')
+        accounts = load_accounts(cur, user['id'])
+        obs = load_observations(cur, [a['id'] for a in accounts])
+        cur.execute("""SELECT t.day, t.type, t.subtype, t.amount FROM investment_transactions t
+                       JOIN accounts a ON a.id = t.account_id WHERE a.user_id = %s AND a.included""", (user['id'],))
+        txns = cur.fetchall()
+    if not days:
+        return {'periods': []}
+    deposits, income = defaultdict(float), defaultdict(float)
+    for t in txns:
+        sub = (t['subtype'] or '').lower()
+        if t['type'] in ('cash', 'transfer') and sub in FLOW_SUBTYPES:
+            deposits[t['day']] += -float(t['amount'])
+        if any(w in sub for w in ('dividend', 'interest', 'capital gain')):
+            income[t['day']] += -float(t['amount'])
+    # An account's first value (and its value going to 0 when closed) moves net
+    # worth without being a gain: report it apart from market movement.
+    opened = defaultdict(float)
+    for a in accounts:
+        o = obs.get(a['id'])
+        if not o:
+            continue
+        sign = -1 if a['kind'] == 'liability' else 1
+        if o[0][0] > days[0]:
+            opened[o[0][0]] += sign * o[0][1]
+        if a['closed_on'] and a['closed_on'] < days[-1]:
+            last = [v for d, v in o if d <= a['closed_on']]
+            if last:
+                opened[a['closed_on'] + timedelta(days=1)] -= sign * last[-1]
+    totals = groups['Net worth']
+    periods = history.flows_by_period(days, totals, deposits, granularity, opened)
+    start = history.range_start(range, days[-1], days[0])
+    start_key = history.period_key(start, granularity)
+    inc = defaultdict(float)
+    for d, v in income.items():
+        inc[history.period_key(d, granularity)] += v
+    out = [{**p, 'income': round(inc.get(p['period'], 0.0), 2)} for p in periods if p['period'] >= start_key]
+    return {'granularity': granularity, 'periods': out}
+
+
+# ── Accounts ─────────────────────────────────────────────────────────────────────
+def _own_account(cur, user_id, account_id):
+    cur.execute('SELECT * FROM accounts WHERE id = %s AND user_id = %s', (account_id, user_id))
+    a = cur.fetchone()
+    if not a:
+        raise HTTPException(404, 'Account not found')
+    return dict(a)
+
+
+@app.get('/api/accounts')
+def accounts_list(user: dict = Depends(current_user)):
+    with cursor() as cur:
+        accounts = load_accounts(cur, user['id'], include_excluded=True)
+        obs = load_observations(cur, [a['id'] for a in accounts])
+        cur.execute("""SELECT h.account_id, SUM(h.cost_basis) AS cost, SUM(h.value) FILTER (WHERE h.cost_basis IS NOT NULL) AS covered
+                       FROM holdings h JOIN accounts a ON a.id = h.account_id WHERE a.user_id = %s
+                       GROUP BY h.account_id""", (user['id'],))
+        basis = {r['account_id']: r for r in cur.fetchall()}
+    t = today()
+    days = history.days_between(t - timedelta(days=90), t)
+    out = []
+    for a in accounts:
+        series = history.carry_forward(obs.get(a['id'], []), days, a['closed_on'])
+        row = clean(a)
+        b = basis.get(a['id'])
+        row.update({
+            'spark': [round(v, 2) for v in series],
+            'change_1d': round(series[-1] - series[-2], 2),
+            'change_1m': round(series[-1] - series[-31], 2),
+            'gain': None if not b or b['cost'] is None else round(float(b['covered']) - float(b['cost']), 2),
+        })
+        out.append(row)
+    return {'accounts': out}
+
+
+@app.get('/api/accounts/{account_id}')
+def account_detail(account_id: int, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        a = _own_account(cur, user['id'], account_id)
+        cur.execute("""SELECT s.id AS security_id, s.ticker, s.name, s.type, COALESCE(s.class_override, s.asset_class) AS asset_class,
+                              s.plaid_security_id IS NULL AS manual, h.quantity, h.price, h.value, h.cost_basis, h.price_as_of
+                       FROM holdings h JOIN securities s ON s.id = h.security_id
+                       WHERE h.account_id = %s ORDER BY h.value DESC""", (account_id,))
+        holdings = [clean(r) for r in cur.fetchall()]
+        cur.execute('SELECT day, value, source FROM account_values WHERE account_id = %s ORDER BY day', (account_id,))
+        values = cur.fetchall()
+        cur.execute("""SELECT t.*, s.ticker, s.name AS security_name FROM investment_transactions t
+                       LEFT JOIN securities s ON s.id = t.security_id
+                       WHERE t.account_id = %s ORDER BY t.day DESC, t.id DESC LIMIT 50""", (account_id,))
+        txns = [clean(r) for r in cur.fetchall()]
+        snaps = load_snapshots(cur, [account_id]).get(account_id, {})
+    obs = [(r['day'], float(r['value'])) for r in values]
+    start = obs[0][0] if obs else today()
+    days = history.days_between(start, today())
+    series = history.carry_forward(obs, days, a['closed_on'])
+    class_hist = defaultdict(lambda: [0.0] * len(days))
+    snap_days = sorted(snaps)
+    j, mix = 0, None
+    for i, d in enumerate(days):
+        while j < len(snap_days) and snap_days[j] <= d:
+            mix = snaps[snap_days[j]]
+            j += 1
+        if mix and sum(mix.values()) > 0:
+            tot = sum(mix.values())
+            for k, v in mix.items():
+                class_hist[k][i] = round(series[i] * v / tot, 2)
+    return {'account': clean(a), 'holdings': holdings, 'transactions': txns,
+            'history': {'days': [d.isoformat() for d in days], 'values': [round(v, 2) for v in series],
+                        'by_class': dict(class_hist)},
+            'values': [clean(r) for r in reversed(values)][:400]}
+
+
+class AccountBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    institution: str = Field(default='', max_length=120)
+    category: str = 'Other'
+    kind: str = Field(default='asset', pattern='^(asset|liability)$')
+    value: Optional[float] = None
+    value_day: Optional[date] = None
+    notes: str = Field(default='', max_length=2000)
+
+
+@app.post('/api/accounts')
+def account_create(body: AccountBody, user: dict = Depends(current_user)):
+    if body.category not in MANUAL_CATEGORIES:
+        raise HTTPException(422, 'Unknown category')
+    with cursor() as cur:
+        cur.execute("""INSERT INTO accounts (user_id, source, name, institution, type, kind, category, notes)
+                       VALUES (%s, 'manual', %s, %s, 'manual', %s, %s, %s) RETURNING id""",
+                    (user['id'], body.name.strip(), body.institution.strip(), body.kind, body.category, body.notes))
+        aid = cur.fetchone()['id']
+        if body.value is not None:
+            set_value(cur, aid, body.value_day or today(), round(body.value, 2), 'manual')
+    return {'id': aid}
+
+
+class AccountPatch(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    institution: Optional[str] = Field(default=None, max_length=120)
+    category: Optional[str] = None
+    kind: Optional[str] = Field(default=None, pattern='^(asset|liability)$')
+    included: Optional[bool] = None
+    notes: Optional[str] = Field(default=None, max_length=2000)
+    closed_on: Optional[date] = None
+    reopen: bool = False
+
+
+@app.patch('/api/accounts/{account_id}')
+def account_update(account_id: int, body: AccountPatch, user: dict = Depends(current_user)):
+    if body.category is not None and body.category not in MANUAL_CATEGORIES + ['Education & health']:
+        raise HTTPException(422, 'Unknown category')
+    with cursor() as cur:
+        a = _own_account(cur, user['id'], account_id)
+        fields = {k: v for k, v in body.model_dump(exclude_unset=True).items() if k not in ('reopen',)}
+        if a['source'] == 'plaid':
+            fields.pop('institution', None)
+            if a['plaid_account_id']:
+                fields.pop('closed_on', None)
+        if body.reopen:
+            fields['closed_on'] = None
+        if fields:
+            sets = ', '.join(f'{k} = %s' for k in fields)
+            cur.execute(f'UPDATE accounts SET {sets} WHERE id = %s', (*fields.values(), account_id))
+    return {'ok': True}
+
+
+@app.delete('/api/accounts/{account_id}')
+def account_delete(account_id: int, user: dict = Depends(current_user)):
+    """Deletes the account and all its history. Linked accounts must be
+    disconnected first (that keeps them as closed accounts)."""
+    with cursor() as cur:
+        a = _own_account(cur, user['id'], account_id)
+        if a['source'] == 'plaid' and a['plaid_account_id']:
+            raise HTTPException(409, 'Disconnect the institution first, or exclude the account instead')
+        cur.execute('DELETE FROM accounts WHERE id = %s', (account_id,))
+        cur.execute("""DELETE FROM securities s WHERE s.user_id = %s AND s.plaid_security_id IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.security_id = s.id)
+                       AND NOT EXISTS (SELECT 1 FROM holding_values hv WHERE hv.security_id = s.id)""", (user['id'],))
+    return {'ok': True}
+
+
+class ValueBody(BaseModel):
+    day: date
+    value: float
+
+
+@app.post('/api/accounts/{account_id}/values')
+def value_set(account_id: int, body: ValueBody, user: dict = Depends(current_user)):
+    if body.day > today():
+        raise HTTPException(422, 'That date is in the future')
+    with cursor() as cur:
+        _own_account(cur, user['id'], account_id)
+        cur.execute('SELECT source FROM account_values WHERE account_id = %s AND day = %s', (account_id, body.day))
+        row = cur.fetchone()
+        if row and row['source'] == 'sync':
+            raise HTTPException(409, 'That day has a synced value; pick another day')
+        set_value(cur, account_id, body.day, round(body.value, 2), 'manual')
+    return {'ok': True}
+
+
+@app.delete('/api/accounts/{account_id}/values/{day}')
+def value_delete(account_id: int, day: date, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        _own_account(cur, user['id'], account_id)
+        cur.execute("DELETE FROM account_values WHERE account_id = %s AND day = %s AND source <> 'sync'",
+                    (account_id, day))
+    return {'ok': True}
+
+
+class HoldingBody(BaseModel):
+    name: str = Field(default='', max_length=200)
+    ticker: Optional[str] = Field(default=None, max_length=20)
+    asset_class: str = 'Other'
+    quantity: Optional[float] = None
+    price: Optional[float] = None
+    value: Optional[float] = None
+    cost_basis: Optional[float] = None
+    security_id: Optional[int] = None
+
+
+def _holding_numbers(body, plaid_price):
+    price = body.price if body.price is not None else plaid_price
+    if body.quantity is not None and price is not None:
+        return body.quantity, price, round(body.quantity * price, 2)
+    if body.value is not None:
+        q = body.quantity if body.quantity else 1.0
+        return q, round(body.value / q, 6), round(body.value, 2)
+    raise HTTPException(422, 'Give a value, or a quantity and a price')
+
+
+@app.post('/api/accounts/{account_id}/holdings')
+def holding_add(account_id: int, body: HoldingBody, user: dict = Depends(current_user)):
+    if body.asset_class not in ASSET_CLASSES:
+        raise HTTPException(422, 'Unknown asset class')
+    ticker = (body.ticker or '').strip().upper() or None
+    with cursor() as cur:
+        a = _own_account(cur, user['id'], account_id)
+        if a['source'] != 'manual':
+            raise HTTPException(409, 'Holdings of linked accounts come from the institution')
+        plaid_price, as_of = None, None
+        if ticker:
+            cur.execute("""SELECT close_price, close_price_as_of FROM securities
+                           WHERE plaid_security_id IS NOT NULL AND upper(ticker) = %s AND close_price IS NOT NULL
+                           ORDER BY close_price_as_of DESC NULLS LAST LIMIT 1""", (ticker,))
+            r = cur.fetchone()
+            if r:
+                plaid_price, as_of = float(r['close_price']), r['close_price_as_of']
+        quantity, price, value = _holding_numbers(body, plaid_price)
+        name = body.name.strip() or ticker
+        if not name:
+            raise HTTPException(422, 'Name the holding')
+        cur.execute("""INSERT INTO securities (user_id, ticker, name, type, asset_class, close_price, close_price_as_of)
+                       VALUES (%s, %s, %s, 'manual', %s, %s, %s) RETURNING id""",
+                    (user['id'], ticker, name, body.asset_class, price,
+                     as_of if body.price is None and plaid_price is not None else today()))
+        sid = cur.fetchone()['id']
+        cur.execute("""INSERT INTO holdings (account_id, security_id, quantity, price, value, cost_basis, price_as_of)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                    (account_id, sid, quantity, price, value, body.cost_basis, today()))
+        snapshot_holdings(cur, account_id, today(), 'holdings')
+    return {'security_id': sid}
+
+
+@app.put('/api/accounts/{account_id}/holdings/{security_id}')
+def holding_update(account_id: int, security_id: int, body: HoldingBody, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        a = _own_account(cur, user['id'], account_id)
+        if a['source'] != 'manual':
+            raise HTTPException(409, 'Holdings of linked accounts come from the institution')
+        cur.execute("""SELECT s.* FROM holdings h JOIN securities s ON s.id = h.security_id
+                       WHERE h.account_id = %s AND h.security_id = %s""", (account_id, security_id))
+        sec = cur.fetchone()
+        if not sec:
+            raise HTTPException(404, 'Holding not found')
+        quantity, price, value = _holding_numbers(body, None)
+        ticker = (body.ticker or '').strip().upper() or None
+        if body.asset_class not in ASSET_CLASSES:
+            raise HTTPException(422, 'Unknown asset class')
+        cur.execute("""UPDATE securities SET name = %s, ticker = %s, asset_class = %s, close_price = %s,
+                           close_price_as_of = %s, updated_at = NOW() WHERE id = %s AND user_id = %s""",
+                    (body.name.strip() or ticker or sec['name'], ticker, body.asset_class, price, today(),
+                     security_id, user['id']))
+        cur.execute("""UPDATE holdings SET quantity = %s, price = %s, value = %s, cost_basis = %s, price_as_of = %s,
+                           updated_at = NOW() WHERE account_id = %s AND security_id = %s""",
+                    (quantity, price, value, body.cost_basis, today(), account_id, security_id))
+        snapshot_holdings(cur, account_id, today(), 'holdings')
+    return {'ok': True}
+
+
+@app.delete('/api/accounts/{account_id}/holdings/{security_id}')
+def holding_delete(account_id: int, security_id: int, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        a = _own_account(cur, user['id'], account_id)
+        if a['source'] != 'manual':
+            raise HTTPException(409, 'Holdings of linked accounts come from the institution')
+        cur.execute('DELETE FROM holdings WHERE account_id = %s AND security_id = %s', (account_id, security_id))
+        snapshot_holdings(cur, account_id, today(), 'holdings')
+        cur.execute('SELECT COUNT(*) AS n FROM holdings WHERE account_id = %s', (account_id,))
+        if not cur.fetchone()['n']:
+            set_value(cur, account_id, today(), 0, 'holdings')
+    return {'ok': True}
+
+
+# ── Assets ───────────────────────────────────────────────────────────────────────
+@app.get('/api/assets')
+def assets(user: dict = Depends(current_user)):
+    with cursor() as cur:
+        cur.execute("""
+            SELECT s.id, s.ticker, s.name, s.type, COALESCE(s.class_override, s.asset_class) AS asset_class,
+                   s.class_override IS NOT NULL AS overridden, s.close_price, s.close_price_as_of,
+                   s.plaid_security_id IS NULL AS manual,
+                   SUM(h.quantity) AS quantity, SUM(h.value) AS value, SUM(h.cost_basis) AS cost_basis,
+                   COUNT(*) FILTER (WHERE h.cost_basis IS NULL) AS missing_basis,
+                   json_agg(json_build_object('account_id', a.id, 'account', a.name, 'institution', a.institution,
+                            'quantity', h.quantity, 'value', h.value) ORDER BY h.value DESC) AS positions
+            FROM holdings h JOIN securities s ON s.id = h.security_id JOIN accounts a ON a.id = h.account_id
+            WHERE a.user_id = %s AND a.included AND a.closed_on IS NULL
+            GROUP BY s.id ORDER BY SUM(h.value) DESC""", (user['id'],))
+        rows = [clean(r) for r in cur.fetchall()]
+        accounts = load_accounts(cur, user['id'])
+        ids = [a['id'] for a in accounts if a['kind'] == 'asset']
+        snaps = load_snapshots(cur, ids, by='security')
+    # 30-day change per security, from position snapshots.
+    t = today()
+    days = [t - timedelta(days=30), t - timedelta(days=1), t]
+    agg = defaultdict(lambda: [0.0, 0.0, 0.0])
+    for aid, s in snaps.items():
+        for key, vals in history.snapshot_series(s, days).items():
+            for i in range(3):
+                agg[key][i] += vals[i]
+    total = sum(r['value'] or 0 for r in rows)
+    for r in rows:
+        v = agg.get(r['id'])
+        r['weight'] = None if not total else round((r['value'] or 0) / total * 100, 2)
+        r['change_1d'] = None if not v else round(v[2] - v[1], 2)
+        r['change_1m'] = None if not v else round(v[2] - v[0], 2)
+        if r['cost_basis'] is not None and not r['missing_basis']:
+            r['gain'] = round(r['value'] - r['cost_basis'], 2)
+        else:
+            r['gain'] = None
+    return {'assets': rows, 'total': round(total, 2)}
+
+
+@app.get('/api/assets/{security_id}')
+def asset_detail(security_id: int, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        cur.execute("""SELECT s.*, COALESCE(s.class_override, s.asset_class) AS effective_class FROM securities s
+                       WHERE s.id = %s AND (s.user_id = %s OR EXISTS (
+                           SELECT 1 FROM holding_values hv JOIN accounts a ON a.id = hv.account_id
+                           WHERE hv.security_id = s.id AND a.user_id = %s)
+                         OR EXISTS (SELECT 1 FROM investment_transactions t JOIN accounts a ON a.id = t.account_id
+                           WHERE t.security_id = s.id AND a.user_id = %s))""",
+                    (security_id, user['id'], user['id'], user['id']))
+        sec = cur.fetchone()
+        if not sec:
+            raise HTTPException(404, 'Asset not found')
+        cur.execute("""SELECT a.id AS account_id, a.name AS account, a.institution, h.quantity, h.price, h.value, h.cost_basis
+                       FROM holdings h JOIN accounts a ON a.id = h.account_id
+                       WHERE h.security_id = %s AND a.user_id = %s ORDER BY h.value DESC""", (security_id, user['id']))
+        positions = [clean(r) for r in cur.fetchall()]
+        cur.execute("""SELECT hv.account_id, hv.day, hv.security_id, hv.value, hv.quantity FROM holding_values hv
+                       JOIN accounts a ON a.id = hv.account_id WHERE a.user_id = %s AND a.included
+                       AND hv.account_id IN (SELECT account_id FROM holding_values WHERE security_id = %s)""",
+                    (user['id'], security_id))
+        snaps, qsnaps = defaultdict(lambda: defaultdict(dict)), defaultdict(lambda: defaultdict(dict))
+        for r in cur.fetchall():
+            snaps[r['account_id']][r['day']][r['security_id']] = float(r['value'])
+            qsnaps[r['account_id']][r['day']][r['security_id']] = float(r['quantity'])
+        cur.execute("""SELECT t.*, a.name AS account FROM investment_transactions t JOIN accounts a ON a.id = t.account_id
+                       WHERE t.security_id = %s AND a.user_id = %s ORDER BY t.day DESC, t.id DESC LIMIT 200""",
+                    (security_id, user['id']))
+        txns = [clean(r) for r in cur.fetchall()]
+    first = min((d for s in snaps.values() for d in s), default=today())
+    days = history.days_between(first, today())
+    values, qty = [0.0] * len(days), [0.0] * len(days)
+    for aid in snaps:
+        v = history.snapshot_series(snaps[aid], days).get(security_id, [0.0] * len(days))
+        q = history.snapshot_series(qsnaps[aid], days).get(security_id, [0.0] * len(days))
+        values = [x + y for x, y in zip(values, v)]
+        qty = [x + y for x, y in zip(qty, q)]
+    return {'security': clean(sec), 'positions': positions, 'transactions': txns,
+            'history': {'days': [d.isoformat() for d in days], 'values': [round(v, 2) for v in values],
+                        'quantity': [round(q, 6) for q in qty]}}
+
+
+class SecurityPatch(BaseModel):
+    asset_class: Optional[str] = None
+
+
+@app.patch('/api/securities/{security_id}')
+def security_update(security_id: int, body: SecurityPatch, user: dict = Depends(current_user)):
+    """Override a security's asset class (applies to the whole history)."""
+    if body.asset_class is not None and body.asset_class not in ASSET_CLASSES:
+        raise HTTPException(422, 'Unknown asset class')
+    with cursor() as cur:
+        cur.execute("""SELECT 1 FROM holdings h JOIN accounts a ON a.id = h.account_id
+                       WHERE h.security_id = %s AND a.user_id = %s LIMIT 1""", (security_id, user['id']))
+        if not cur.fetchone():
+            raise HTTPException(404, 'Asset not found')
+        cur.execute('UPDATE securities SET class_override = %s WHERE id = %s', (body.asset_class, security_id))
+    return {'ok': True}
+
+
+# ── Activity ─────────────────────────────────────────────────────────────────────
+def bucket(t):
+    sub = (t['subtype'] or '').lower()
+    if any(w in sub for w in ('dividend', 'interest', 'capital gain')):
+        return 'Income'
+    if t['type'] == 'buy':
+        return 'Buys'
+    if t['type'] == 'sell':
+        return 'Sells'
+    if t['type'] == 'fee' or 'fee' in sub:
+        return 'Fees'
+    if t['type'] in ('cash', 'transfer') and sub in FLOW_SUBTYPES:
+        return 'Deposits' if float(t['amount']) < 0 else 'Withdrawals'
+    return 'Other'
+
+
+BUCKETS = ['Deposits', 'Withdrawals', 'Buys', 'Sells', 'Income', 'Fees', 'Other']
+
+
+@app.get('/api/activity')
+def activity(account_id: Optional[int] = None, kind: Optional[str] = None, q: str = '',
+             start: Optional[date] = None, end: Optional[date] = None,
+             limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),
+             user: dict = Depends(current_user)):
+    where, args = ['a.user_id = %s'], [user['id']]
+    if account_id:
+        where.append('t.account_id = %s')
+        args.append(account_id)
+    if start:
+        where.append('t.day >= %s')
+        args.append(start)
+    if end:
+        where.append('t.day <= %s')
+        args.append(end)
+    if q.strip():
+        where.append('(t.name ILIKE %s OR s.ticker ILIKE %s OR s.name ILIKE %s)')
+        args += [f'%{q.strip()}%'] * 3
+    with cursor() as cur:
+        cur.execute(f"""SELECT t.id, t.account_id, t.day, t.name, t.type, t.subtype, t.quantity, t.price, t.amount,
+                               t.fees, t.source, s.id AS security_id, s.ticker, s.name AS security_name,
+                               a.name AS account, a.institution
+                        FROM investment_transactions t JOIN accounts a ON a.id = t.account_id
+                        LEFT JOIN securities s ON s.id = t.security_id
+                        WHERE {' AND '.join(where)} ORDER BY t.day DESC, t.id DESC""", args)
+        rows = cur.fetchall()
+    for r in rows:
+        r['bucket'] = bucket(r)
+    if kind:
+        rows = [r for r in rows if r['bucket'] == kind]
+    by_month = defaultdict(lambda: defaultdict(float))
+    totals = defaultdict(float)
+    for r in rows:
+        m = r['day'].strftime('%Y-%m')
+        by_month[m][r['bucket']] += abs(float(r['amount']))
+        totals[r['bucket']] += abs(float(r['amount']))
+    months = sorted(by_month)
+    return {'total': len(rows), 'rows': [clean(r) for r in rows[offset:offset + limit]],
+            'buckets': BUCKETS, 'totals': {k: round(v, 2) for k, v in totals.items()},
+            'by_month': [{'month': m, **{k: round(v, 2) for k, v in by_month[m].items()}} for m in months]}
+
+
+class TxnBody(BaseModel):
+    account_id: int
+    day: date
+    name: str = Field(min_length=1, max_length=200)
+    type: str = Field(pattern='^(buy|sell|cash|fee|transfer)$')
+    subtype: Optional[str] = Field(default=None, max_length=40)
+    amount: float
+    quantity: Optional[float] = None
+    price: Optional[float] = None
+    security_id: Optional[int] = None
+
+
+@app.post('/api/activity')
+def activity_add(body: TxnBody, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        _own_account(cur, user['id'], body.account_id)
+        cur.execute("""INSERT INTO investment_transactions (account_id, security_id, day, name, type, subtype, quantity,
+                           price, amount, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'manual') RETURNING id""",
+                    (body.account_id, body.security_id, body.day, body.name.strip(), body.type, body.subtype,
+                     body.quantity, body.price, round(body.amount, 2)))
+        return {'id': cur.fetchone()['id']}
+
+
+@app.delete('/api/activity/{txn_id}')
+def activity_delete(txn_id: int, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        cur.execute("""DELETE FROM investment_transactions t USING accounts a
+                       WHERE t.id = %s AND t.account_id = a.id AND a.user_id = %s AND t.source = 'manual'
+                       RETURNING t.id""", (txn_id, user['id']))
+        if not cur.fetchone():
+            raise HTTPException(404, 'Only manual entries can be deleted')
+    return {'ok': True}
+
+
+# ── Page ─────────────────────────────────────────────────────────────────────────
+_INDEX = os.path.join(os.path.dirname(__file__), 'index.html')
+
+
+@app.get('/', response_class=HTMLResponse)
+def index():
+    with open(_INDEX) as f:
+        return HTMLResponse(f.read())
+
+
+if __name__ == '__main__':
+    import uvicorn
+    uvicorn.run('app:app', host='127.0.0.1', port=int(os.getenv('PORT', '8000')), reload=True)
