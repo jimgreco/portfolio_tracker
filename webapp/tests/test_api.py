@@ -17,6 +17,7 @@ if URL:
     import app
     import plaid_client
     from plaid_client import PlaidError
+    import prices
 
 H = {'X-Portfolio': '1'}
 TODAY = date(2026, 6, 15)
@@ -90,6 +91,7 @@ class Api(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         app._scheduler = lambda: None
+        app._price_scheduler = lambda: None
         cls.client = TestClient(app.app)
         cls.client.__enter__()
 
@@ -100,14 +102,28 @@ class Api(unittest.TestCase):
     def setUp(self):
         with app.cursor() as cur:
             cur.execute("""TRUNCATE users, plaid_items, accounts, securities, holdings, account_values,
-                           holding_values, investment_transactions RESTART IDENTITY CASCADE""")
+                           holding_values, investment_transactions, index_prices RESTART IDENTITY CASCADE""")
         self.plaid = FakePlaid()
+        self.closes = {date(2026, 3, 31): 80.0, date(2026, 5, 29): 100.0, date(2026, 6, 5): 105.0,
+                       date(2026, 6, 12): 110.0, date(2026, 6, 15): 120.0}
+        self.price_calls = []
+        self._fetch, prices.fetch_history = prices.fetch_history, self.fake_fetch
         self._post, plaid_client.post = plaid_client.post, self.plaid.post
         self._today, app.today = app.today, lambda: TODAY
 
     def tearDown(self):
         plaid_client.post = self._post
         app.today = self._today
+        prices.fetch_history = self._fetch
+
+    def fake_fetch(self, ticker, start, end=None):
+        self.price_calls.append((ticker, start))
+        if ticker != 'SPY' or self.closes is None:
+            raise prices.PriceError('no data')
+        rows = sorted((d, c) for d, c in self.closes.items() if start <= d <= (end or TODAY))
+        if not rows:
+            raise prices.PriceError('no data')
+        return rows
 
     def get(self, path):
         r = self.client.get(path)
@@ -285,6 +301,78 @@ class Api(unittest.TestCase):
         self.assertEqual(self.client.get(f'/api/accounts/{theirs}').status_code, 404)
         self.post(f'/api/accounts/{theirs}/values', {'day': '2026-01-01', 'value': 1}, status=404)
         self.assertEqual(self.get('/api/accounts')['accounts'], [])
+
+    # ── Index tracking ──────────────────────────────────────────────────────
+    def tracked_account(self, value=10000, day='2026-06-01', ref='2026-05-31'):
+        aid = self.post('/api/accounts', {'name': '401k', 'category': 'Retirement', 'value': value, 'value_day': day})['id']
+        self.post(f'/api/accounts/{aid}', {'track_ticker': ' spy ', 'track_ref_date': ref}, method='PATCH')
+        return aid
+
+    def test_tracked_account_follows_its_ticker_since_the_reference_date(self):
+        aid = self.tracked_account()
+        # Sunday 31 May uses Friday's close (100); today's close is 120.
+        self.assertEqual(self.get('/api/summary')['net_worth'], 12000)
+        acct = self.get('/api/accounts')['accounts'][0]
+        self.assertEqual((acct['current_value'], acct['track_ticker'], acct['tracking']['ref_price']), (12000, 'SPY', 100))
+        daily = {p['day']: p['value'] for p in self.get('/api/networth?granularity=daily')['points']}
+        self.assertEqual((daily['2026-06-01'], daily['2026-06-05'], daily['2026-06-14'], daily['2026-06-15']),
+                         (10000, 10500, 11000, 12000))
+        detail = self.get(f'/api/accounts/{aid}')
+        self.assertEqual(len(detail['values']), 1)                        # estimates are not recorded values
+        self.assertEqual(detail['history']['values'][-1], 12000)
+        self.assertEqual(detail['tracking']['change_pct'], 20.0)
+
+    def test_reference_date_is_set_on_its_own_and_reset_by_a_newer_value(self):
+        aid = self.tracked_account(ref='2026-06-05')
+        self.assertEqual(self.get('/api/summary')['net_worth'], round(10000 * 120 / 105, 2))
+        self.post(f'/api/accounts/{aid}', {'track_ref_date': '2026-06-12'}, method='PATCH')
+        self.assertEqual(self.get('/api/summary')['net_worth'], round(10000 * 120 / 110, 2))
+        self.post(f'/api/accounts/{aid}/values', {'day': '2026-04-01', 'value': 9000})   # older: keeps the date
+        self.assertEqual(self.get(f'/api/accounts/{aid}')['account']['track_ref_date'], '2026-06-12')
+        self.post(f'/api/accounts/{aid}/values', {'day': '2026-06-10', 'value': 11000})  # newer: resets it
+        detail = self.get(f'/api/accounts/{aid}')
+        self.assertIsNone(detail['account']['track_ref_date'])
+        self.assertEqual(detail['tracking']['ref_day'], '2026-06-10')
+        self.assertEqual(self.get('/api/summary')['net_worth'], round(11000 * 120 / 105, 2))
+        self.post(f'/api/accounts/{aid}', {'track_ticker': ''}, method='PATCH')         # stop tracking
+        self.assertEqual(self.get('/api/summary')['net_worth'], 11000)
+
+    def test_tracking_is_validated(self):
+        aid = self.post('/api/accounts', {'name': 'Brokerage', 'value': 100, 'value_day': '2026-06-01'})['id']
+        patch = lambda body, status: self.post(f'/api/accounts/{aid}', body, status=status, method='PATCH')
+        patch({'track_ticker': '$$$'}, 422)
+        patch({'track_ticker': 'NOPE'}, 422)                               # no prices found
+        patch({'track_ticker': 'SPY', 'track_ref_date': '2026-07-01'}, 422)
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'Fund', 'value': 50})
+        patch({'track_ticker': 'SPY'}, 422)                                # valued by holdings
+        self.link()
+        plaid_id = next(a['id'] for a in self.get('/api/accounts')['accounts'] if a['source'] == 'plaid')
+        self.post(f'/api/accounts/{plaid_id}', {'track_ticker': 'SPY'}, status=422, method='PATCH')
+
+    def test_refresh_restates_closes_for_tracked_tickers(self):
+        self.tracked_account()
+        self.closes[date(2026, 6, 15)] = 130.0
+        self.price_calls.clear()
+        self.assertEqual(app.refresh_prices(), {'SPY': 4})
+        self.assertEqual(self.price_calls, [('SPY', date(2026, 5, 21))])
+        self.assertEqual(self.get('/api/summary')['net_worth'], 13000)
+        self.closes = None                                                 # the source is down: keep what we have
+        self.assertEqual(app.refresh_prices(), {})
+        self.assertEqual(self.get('/api/summary')['net_worth'], 13000)
+
+    def test_weekly_summary_uses_estimates_and_does_not_flag_fresh_tracked_values_stale(self):
+        self.summary_on()
+        self.tracked_account(day='2026-04-01', ref='2026-03-31')             # recorded long ago, close 80
+        d = self.weekly('2026-06-08')['data']
+        self.assertEqual(d['current']['netWorth'], 10000 * 110 / 80)
+        self.assertEqual(d['current']['market'], round(10000 * 110 / 80 - 10000 * 105 / 80, 2))
+        self.assertEqual(d['quality']['staleManual'], [])
+        tracked = d['quality']['indexTracked'][0]
+        self.assertEqual((tracked['ticker'], tracked['referenceDate'], tracked['recordedValue'], tracked['lastValued']),
+                         ('SPY', '2026-03-31', 10000, '2026-04-01'))
+        with app.cursor() as cur:                                          # closes stop arriving
+            cur.execute("DELETE FROM index_prices WHERE day > '2026-04-01'")
+        self.assertEqual(len(self.weekly('2026-06-08')['data']['quality']['staleManual']), 1)
 
     # ── Weekly summary (weekly-review) ──────────────────────────────────────
     SUMMARY_TOKEN = 'weekly-summary-token-0123456789'

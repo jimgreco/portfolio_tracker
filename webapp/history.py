@@ -157,3 +157,36 @@ def latest_snapshot(snapshots, d):
         if day <= d and (best is None or day > best):
             best = day
     return None if best is None else snapshots[best]
+
+
+def price_on(prices, d):
+    """The last close on or before d from [(day, close)] sorted by day; None if none."""
+    lo, hi = 0, len(prices)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if prices[mid][0] <= d:
+            lo = mid + 1
+        else:
+            hi = mid
+    return None if lo == 0 else prices[lo - 1]
+
+
+def tracked_observations(observations, prices, ref_day, through):
+    """Index tracking: from the latest recorded value's day through `through`, the
+    value follows the ticker: recorded value x close(day) / close(ref_day).
+    Earlier recorded values are kept as they are. Unchanged when there is no
+    close on or before ref_day.
+
+    observations: [(day, value)] sorted; prices: [(day, close)] sorted.
+    """
+    if not observations:
+        return observations
+    ref = price_on(prices, ref_day)
+    if not ref:
+        return observations
+    base_day, base_value = observations[-1]
+    out = list(observations[:-1])
+    for d in days_between(base_day, max(base_day, through)):
+        p = price_on(prices, d)
+        out.append((d, round(float(base_value) * (p[1] if p else ref[1]) / ref[1], 2)))
+    return out

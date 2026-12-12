@@ -456,7 +456,7 @@ async function viewAccounts(main) {
   const row = a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'">
       <td><div>${esc(a.name)} ${a.mask ? `<span class="muted small">••${esc(a.mask)}</span>` : ''} ${!a.included ? '<span class="pill">excluded</span>' : ''}
         ${a.item_status && a.item_status !== 'ok' ? '<span class="pill warn">reconnect</span>' : ''}</div>
-        <div class="small muted">${esc(a.institution || 'Manual')}${a.source === 'manual' ? ' · manual' : ''}${a.value_day ? ` · as of ${fmtDate(a.value_day)}` : ''}</div></td>
+        <div class="small muted">${esc(a.institution || 'Manual')}${a.source === 'manual' ? ' · manual' : ''}${a.tracking?.value != null ? ` · follows ${esc(a.tracking.ticker)} since ${fmtDate(a.tracking.ref_day)}` : a.value_day ? ` · as of ${fmtDate(a.value_day)}` : ''}</div></td>
       <td>${spark(a.spark)}</td>
       <td class="n">${a.kind === 'liability' ? '−' : ''}${fmtMoney(a.current_value)}</td>
       <td class="n">${delta(a.change_1d * (a.kind === 'liability' ? -1 : 1))}</td>
@@ -505,6 +505,10 @@ function accountDialog(acct = null) {
       <label>Type<select name="category">${cats.map(c => `<option ${c === (acct?.category || 'Taxable') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <label>Counts as<select name="kind"><option value="asset">Asset</option><option value="liability" ${acct?.kind === 'liability' ? 'selected' : ''}>Liability</option></select></label>
     </div>
+    ${acct?.source === 'manual' ? `<div class="row">
+        <label>Tracks ticker<input name="track_ticker" maxlength="15" value="${esc(acct.track_ticker || '')}" placeholder="optional, e.g. SPY" style="text-transform:uppercase"></label>
+        <label>Value recorded as of<input type="date" name="track_ref_date" value="${esc(acct.track_ref_date || '')}" max="${ME.today}"></label></div>
+      <p class="small muted" style="margin:0">With a ticker, the latest recorded value moves each day with the ticker (dividends included) since the as-of date. Leave the date blank to use the latest value's date; recording a newer value clears it.</p>` : ''}
     ${acct ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="included" ${acct.included ? 'checked' : ''} style="width:auto"> Include in net worth</label>`
       : `<div class="row"><label>Current value<input name="value" inputmode="decimal" placeholder="optional — or add holdings"></label>
          <label>As of<input type="date" name="value_day" value="${ME.today}" max="${ME.today}"></label></div>`}
@@ -513,6 +517,7 @@ function accountDialog(acct = null) {
     if (acct) {
       const body = {name: f.name, category: f.category, kind: f.kind, notes: f.notes, included: f.included === 'on'};
       if (f.institution !== undefined) body.institution = f.institution;
+      if (f.track_ticker !== undefined) { body.track_ticker = f.track_ticker.trim(); body.track_ref_date = f.track_ref_date || null; }
       await api(`/api/accounts/${acct.id}`, {method: 'PATCH', body});
     } else {
       const r = await api('/api/accounts', {method: 'POST', body: {name: f.name, institution: f.institution, category: f.category,
@@ -543,6 +548,11 @@ async function viewAccount(main, id) {
       <button class="btn" id="add-value">+ Value</button>
       ${manual || a.closed_on ? '<button class="btn danger" id="del-acct">Delete</button>' : ''}
     </div>
+    ${d.tracking ? `<div class="card" style="margin-bottom:16px">${d.tracking.value != null
+      ? `Estimated from <span class="tick">${esc(d.tracking.ticker)}</span>: ${fmtMoney(d.tracking.recorded_value, 2)} recorded as of ${fmtDate(d.tracking.ref_day)},
+         <span class="${d.tracking.change_pct >= 0 ? 'up' : 'down'}">${fmtPct(d.tracking.change_pct)}</span> since then (close ${fmtMoney(d.tracking.price, 2)} on ${fmtDate(d.tracking.price_day)}).`
+      : `Tracks <span class="tick">${esc(d.tracking.ticker)}</span>, but no close is available on or before ${fmtDate(d.tracking.ref_day)} yet, so the recorded value shows.`}
+      <span class="small muted">Change the ticker or date with Edit.</span></div>` : ''}
     <div class="grid g4" style="margin-bottom:16px">
       <div class="card tile"><div class="label">Value</div><div class="value">${fmtMoney(cur * sign)}</div></div>
       <div class="card tile"><div class="label">Change over range</div><div class="value">${vals.length ? delta((vals[vals.length - 1] - vals[0]) * sign, vals[0] ? (vals[vals.length - 1] - vals[0]) / Math.abs(vals[0]) * 100 : null) : '—'}</div></div>

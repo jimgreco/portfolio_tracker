@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 import history
 import plaid_client
+import prices
 from migrate import migration_files
 from plaid_client import ASSET_CLASSES, PlaidError
 
@@ -66,6 +67,10 @@ HOME_VALUES_WRITE = os.getenv('HOME_VALUES_WRITE', 'false').lower() in ('true', 
 HOME_VALUE_MAX_MOVE = 0.20
 STALE_MANUAL_DAYS = 35
 STALE_LINKED_DAYS = 3
+# Index-tracking closes are refreshed this often; a tracked account whose latest
+# close is older than this many days counts as stale like an untracked one.
+PRICE_REFRESH_HOURS = float(os.getenv('INDEX_PRICE_REFRESH_HOURS', '6'))
+STALE_PRICE_DAYS = 5
 
 MANUAL_CATEGORIES = ['Taxable', 'Retirement', 'Education & health', 'Cash', 'Real estate', 'Private',
                      'Crypto', 'Vehicles', 'Other', 'Loans', 'Credit cards']
@@ -171,6 +176,7 @@ def startup():
         print('[warn] database schema is behind; run migrate.py')
     if plaid_client.enabled():
         threading.Thread(target=_scheduler, daemon=True).start()
+    threading.Thread(target=_price_scheduler, daemon=True).start()
 
 
 @app.get('/health')
@@ -291,6 +297,11 @@ def set_value(cur, account_id, day, value, source):
     cur.execute("""INSERT INTO account_values (account_id, day, value, source) VALUES (%s, %s, %s, %s)
                    ON CONFLICT (account_id, day) DO UPDATE SET value = EXCLUDED.value, source = EXCLUDED.source""",
                 (account_id, day, value, source))
+    if source == 'manual':
+        # A new latest value starts index tracking afresh from its own day.
+        cur.execute("""UPDATE accounts SET track_ref_date = NULL WHERE id = %s AND track_ref_date IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM account_values WHERE account_id = %s AND day > %s)""",
+                    (account_id, account_id, day))
 
 
 def refresh_manual_prices(cur, user_id):
@@ -450,6 +461,79 @@ def _scheduler():
         time.sleep(SCHEDULER_SECONDS)
 
 
+# ── Index tracking prices ────────────────────────────────────────────────────────
+def _tracked_tickers(cur, ticker=None):
+    """{ticker: earliest day a close is needed} for every tracked manual account."""
+    cur.execute("""SELECT a.track_ticker AS t, MIN(LEAST(COALESCE(a.track_ref_date, v.day), v.day)) AS start
+                   FROM accounts a
+                   JOIN LATERAL (SELECT day FROM account_values WHERE account_id = a.id ORDER BY day DESC LIMIT 1) v ON TRUE
+                   WHERE a.track_ticker IS NOT NULL AND a.source = 'manual'""" + (' AND a.track_ticker = %s' if ticker else '') +
+                """ GROUP BY a.track_ticker""", (ticker,) if ticker else ())
+    return {r['t']: r['start'] for r in cur.fetchall()}
+
+
+def refresh_prices(ticker=None, start=None):
+    """Fetch closes for tracked tickers (or one) and store them. The whole needed
+    range is re-read each time, so dividend adjustments stay consistent.
+    Returns {ticker: rows stored}; a ticker that failed is left out."""
+    with cursor() as cur:
+        wanted = _tracked_tickers(cur, ticker)
+    if ticker and start:
+        wanted[ticker] = min(start, wanted.get(ticker, start))
+    stored = {}
+    for t, first in wanted.items():
+        try:
+            rows = prices.fetch_history(t, first - timedelta(days=10), today())
+        except prices.PriceError as exc:
+            print(f'[prices] {t}: {exc}')
+            continue
+        with cursor() as cur:
+            psycopg2.extras.execute_values(cur, """
+                INSERT INTO index_prices (ticker, day, close) VALUES %s
+                ON CONFLICT (ticker, day) DO UPDATE SET close = EXCLUDED.close, updated_at = NOW()""",
+                [(t, d, c) for d, c in rows])
+        stored[t] = len(rows)
+    return stored
+
+
+def _price_scheduler():
+    time.sleep(30)
+    while True:
+        try:
+            if schema_ready():
+                refresh_prices()
+        except Exception as exc:  # never let the loop die
+            print(f'[prices] scheduler error: {type(exc).__name__}')
+        time.sleep(PRICE_REFRESH_HOURS * 3600)
+
+
+def load_tracking(cur, specs):
+    """specs: {account_id: (ticker, ref_day or None, base_day)}. Returns
+    {account_id: {'ticker', 'ref_day', 'prices'}}; the prices are [(day, close)]."""
+    if not specs:
+        return {}
+    first = min(min(r or b, b) for _, r, b in specs.values()) - timedelta(days=10)
+    cur.execute('SELECT ticker, day, close FROM index_prices WHERE ticker = ANY(%s) AND day >= %s ORDER BY ticker, day',
+                (list({t for t, _, _ in specs.values()}), first))
+    by_ticker = defaultdict(list)
+    for r in cur.fetchall():
+        by_ticker[r['ticker']].append((r['day'], float(r['close'])))
+    return {aid: {'ticker': t, 'ref_day': r or b, 'prices': by_ticker.get(t, [])} for aid, (t, r, b) in specs.items()}
+
+
+def tracking_summary(track, base_value, through):
+    """What the account page shows: the closes used and today's estimate."""
+    ref = history.price_on(track['prices'], track['ref_day'])
+    now = history.price_on(track['prices'], through)
+    out = {'ticker': track['ticker'], 'ref_day': track['ref_day'].isoformat(), 'ref_price': ref and ref[1],
+           'price': now and now[1], 'price_day': now and now[0].isoformat(), 'recorded_value': num(base_value),
+           'value': None, 'change_pct': None}
+    if ref and now and base_value is not None:
+        out['value'] = round(float(base_value) * now[1] / ref[1], 2)
+        out['change_pct'] = round((now[1] / ref[1] - 1) * 100, 2)
+    return out
+
+
 def _require_plaid():
     if not plaid_client.enabled():
         raise HTTPException(503, 'Plaid is not configured on this server')
@@ -564,16 +648,45 @@ def load_accounts(cur, user_id, include_excluded=False):
                            ORDER BY day DESC LIMIT 1) v ON TRUE
         WHERE a.user_id = %s""" + ('' if include_excluded else ' AND a.included') +
         ' ORDER BY a.closed_on NULLS FIRST, a.kind, a.institution, a.name', (user_id,))
-    return [dict(r) for r in cur.fetchall()]
+    rows = [dict(r) for r in cur.fetchall()]
+    tracked = {a['id']: (a['track_ticker'], a['track_ref_date'], a['value_day']) for a in rows if is_tracked(a)}
+    tracks = load_tracking(cur, tracked)
+    for a in rows:
+        a['tracking'] = None
+        if a['id'] in tracks:
+            a['tracking'] = tracking_summary(tracks[a['id']], a['current_value'], today())
+            if a['tracking']['value'] is not None:
+                a['current_value'] = a['tracking']['value']
+    return rows
 
 
-def load_observations(cur, account_ids):
+def is_tracked(a):
+    """Index tracking applies to a manual account valued directly (not by holdings)
+    that has a recorded value."""
+    return bool(a.get('track_ticker') and a['source'] == 'manual' and a.get('value_day')
+                and not a.get('holdings_count'))
+
+
+def load_observations(cur, account_ids, estimate=True):
+    """{account_id: [(day, value)]}: recorded values, and for index-tracked
+    accounts a daily estimate from the latest recorded value through today
+    (estimate=False: recorded values only)."""
     obs = defaultdict(list)
-    if account_ids:
-        cur.execute("""SELECT account_id, day, value FROM account_values WHERE account_id = ANY(%s)
-                       ORDER BY account_id, day""", (list(account_ids),))
-        for r in cur.fetchall():
-            obs[r['account_id']].append((r['day'], float(r['value'])))
+    if not account_ids:
+        return obs
+    cur.execute("""SELECT account_id, day, value FROM account_values WHERE account_id = ANY(%s)
+                   ORDER BY account_id, day""", (list(account_ids),))
+    for r in cur.fetchall():
+        obs[r['account_id']].append((r['day'], float(r['value'])))
+    if not estimate:
+        return obs
+    cur.execute("""SELECT a.id, a.track_ticker, a.track_ref_date FROM accounts a
+                   WHERE a.id = ANY(%s) AND a.track_ticker IS NOT NULL AND a.source = 'manual'
+                     AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.account_id = a.id)""", (list(account_ids),))
+    specs = {r['id']: (r['track_ticker'], r['track_ref_date'], obs[r['id']][-1][0])
+             for r in cur.fetchall() if obs.get(r['id'])}
+    for aid, track in load_tracking(cur, specs).items():
+        obs[aid] = history.tracked_observations(obs[aid], track['prices'], track['ref_day'], today())
     return obs
 
 
@@ -887,11 +1000,14 @@ def weekly_summary_data(cur, user_id, monday):
 
     # How far to trust it: linked accounts refresh themselves; manual ones are
     # only as fresh as their last recorded value.
+    # Index-tracked accounts are estimated daily from their ticker: stale only
+    # when the ticker's closes stop arriving, not when no value was recorded.
     live = [a for a in accounts if not a['closed_on'] or a['closed_on'] >= end]
+    recorded = load_observations(cur, [a['id'] for a in live], estimate=False)
     gross = manual_gross = 0.0
-    stale_manual, stale_linked, manual_count = [], [], 0
+    stale_manual, stale_linked, tracked, manual_count = [], [], [], 0
     for a in live:
-        seen = [d for d, _ in obs.get(a['id'], []) if d <= end]
+        seen = [d for d, _ in recorded.get(a['id'], []) if d <= end]
         if not seen:
             continue
         value = abs(at(by_account[a['id']], end))
@@ -899,10 +1015,16 @@ def weekly_summary_data(cur, user_id, monday):
         age = (end - seen[-1]).days
         row = {'name': a['name'], 'institution': a['institution'], 'category': a['category'],
                'value': round(at(by_account[a['id']], end), 2), 'lastValued': seen[-1].isoformat(), 'daysOld': age}
+        t = a.get('tracking')
+        price_age = (end - date.fromisoformat(t['price_day'])).days if t and t['price_day'] else None
+        if t and t['value'] is not None:
+            tracked.append({**row, 'ticker': t['ticker'], 'referenceDate': t['ref_day'],
+                            'recordedValue': t['recorded_value'], 'priceAsOf': t['price_day']})
         if a['source'] == 'manual':
             manual_count += 1
             manual_gross += value
-            if age > STALE_MANUAL_DAYS:
+            fresh_estimate = price_age is not None and price_age <= STALE_PRICE_DAYS
+            if age > STALE_MANUAL_DAYS and not fresh_estimate:
                 stale_manual.append(row)
         elif age > STALE_LINKED_DAYS:
             stale_linked.append(row)
@@ -914,6 +1036,7 @@ def weekly_summary_data(cur, user_id, monday):
         'staleLinked': sorted(stale_linked, key=lambda r: -abs(r['value']))[:12],
         'staleValue': round(sum(abs(r['value']) for r in stale_manual + stale_linked), 2),
         'connectionProblems': [{'institution': r['institution_name'], 'status': r['status']} for r in cur.fetchall()],
+        'indexTracked': sorted(tracked, key=lambda r: -abs(r['value']))[:12],
     }
     return {'status': 'ok', 'asOf': end.isoformat(), 'partialWeek': end < monday + timedelta(days=6),
             'current': current, 'previous': previous,
@@ -1067,7 +1190,11 @@ def account_detail(account_id: int, user: dict = Depends(current_user)):
                        WHERE t.account_id = %s ORDER BY t.day DESC, t.id DESC LIMIT 50""", (account_id,))
         txns = [clean(r) for r in cur.fetchall()]
         snaps = load_snapshots(cur, [account_id]).get(account_id, {})
-    obs = [(r['day'], float(r['value'])) for r in values]
+        obs = load_observations(cur, [account_id]).get(account_id, [])
+        tracking = None
+        if is_tracked({**a, 'value_day': values[-1]['day'] if values else None, 'holdings_count': len(holdings)}):
+            tracking = tracking_summary(load_tracking(cur, {account_id: (a['track_ticker'], a['track_ref_date'], values[-1]['day'])})[account_id],
+                                        values[-1]['value'], today())
     start = obs[0][0] if obs else today()
     days = history.days_between(start, today())
     series = history.carry_forward(obs, days, a['closed_on'])
@@ -1082,7 +1209,7 @@ def account_detail(account_id: int, user: dict = Depends(current_user)):
             tot = sum(mix.values())
             for k, v in mix.items():
                 class_hist[k][i] = round(series[i] * v / tot, 2)
-    return {'account': clean(a), 'holdings': holdings, 'transactions': txns,
+    return {'account': clean(a), 'tracking': tracking, 'holdings': holdings, 'transactions': txns,
             'history': {'days': [d.isoformat() for d in days], 'values': [round(v, 2) for v in series],
                         'by_class': dict(class_hist)},
             'values': [clean(r) for r in reversed(values)][:400]}
@@ -1121,6 +1248,8 @@ class AccountPatch(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=2000)
     closed_on: Optional[date] = None
     reopen: bool = False
+    track_ticker: Optional[str] = Field(default=None, max_length=15)   # '' or null stops tracking
+    track_ref_date: Optional[date] = None                               # null: the latest value's day
 
 
 @app.patch('/api/accounts/{account_id}')
@@ -1136,10 +1265,52 @@ def account_update(account_id: int, body: AccountPatch, user: dict = Depends(cur
                 fields.pop('closed_on', None)
         if body.reopen:
             fields['closed_on'] = None
+        if 'track_ticker' in fields or 'track_ref_date' in fields:
+            _check_tracking(cur, a, fields)
         if fields:
             sets = ', '.join(f'{k} = %s' for k in fields)
             cur.execute(f'UPDATE accounts SET {sets} WHERE id = %s', (*fields.values(), account_id))
     return {'ok': True}
+
+
+def _check_tracking(cur, a, fields):
+    """Validate a change to index tracking, and fetch the ticker's closes when it
+    is new so the estimate shows at once."""
+    if a['source'] != 'manual':
+        raise HTTPException(422, 'Only manual accounts can track an index')
+    if 'track_ticker' in fields:
+        raw = fields['track_ticker']
+        if raw is None or not raw.strip():
+            fields['track_ticker'] = None
+            fields['track_ref_date'] = None
+            return
+        ticker = prices.normalize(raw)
+        if not ticker:
+            raise HTTPException(422, 'That is not a ticker symbol')
+        fields['track_ticker'] = ticker
+    ref = fields.get('track_ref_date', a['track_ref_date'])
+    if ref and ref > today():
+        raise HTTPException(422, 'The reference date is in the future')
+    cur.execute('SELECT COUNT(*) AS n FROM holdings WHERE account_id = %s', (a['id'],))
+    if cur.fetchone()['n']:
+        raise HTTPException(422, 'This account is valued by its holdings; remove them to track an index')
+    ticker = fields.get('track_ticker', a['track_ticker'])
+    if not ticker:
+        return
+    cur.execute('SELECT day FROM account_values WHERE account_id = %s ORDER BY day DESC LIMIT 1', (a['id'],))
+    last = cur.fetchone()
+    start = min(d for d in (ref, last and last['day'], today()) if d)
+    cur.execute('SELECT MIN(day) AS first FROM index_prices WHERE ticker = %s', (ticker,))
+    first = cur.fetchone()['first']
+    if first is None or first > start:
+        try:
+            rows = prices.fetch_history(ticker, start - timedelta(days=10), today())
+        except prices.PriceError:
+            raise HTTPException(422, f'Could not find daily prices for {ticker}')
+        psycopg2.extras.execute_values(cur, """
+            INSERT INTO index_prices (ticker, day, close) VALUES %s
+            ON CONFLICT (ticker, day) DO UPDATE SET close = EXCLUDED.close, updated_at = NOW()""",
+            [(ticker, d, c) for d, c in rows])
 
 
 @app.delete('/api/accounts/{account_id}')
