@@ -119,7 +119,7 @@ def fake_holdings(token):
     secs = [{'security_id': k, 'ticker_symbol': s['ticker'], 'name': s['name'], 'type': s['type'],
              'is_cash_equivalent': s.get('cash', False), 'close_price': prices[k],
              'close_price_as_of': state['day'].isoformat(), 'iso_currency_code': 'USD'} for k, s in SECURITIES.items()]
-    return accounts, holdings, secs
+    return accounts, holdings, secs, any(a['type'] == 'investment' for a in accounts)
 
 
 def fake_txns(token, start, end):

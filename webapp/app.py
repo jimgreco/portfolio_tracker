@@ -15,7 +15,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Optional
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -326,10 +326,9 @@ def sync_item(item_db_id):
     day = today()
     try:
         token = plaid_client.decrypt_token(item['access_token'])
-        accounts, holdings, securities = plaid_client.get_holdings(token, plaid_client.has_investments(token))
+        accounts, holdings, securities, investments = plaid_client.get_holdings(token)
         txns, txn_secs, window = [], [], None
-        has_investments = any((a.get('type') == 'investment') for a in accounts)
-        if has_investments:
+        if investments:
             window = plaid_client.transactions_window(item['txns_synced_through'], day)
             try:
                 txns, txn_secs = plaid_client.get_investment_transactions(token, *window)
@@ -461,7 +460,6 @@ def plaid_items(user: dict = Depends(current_user)):
 
 class LinkBody(BaseModel):
     item_id: Optional[int] = None
-    kind: Literal['investments', 'liabilities'] = 'investments'
 
 
 @app.post('/api/plaid/link-token')
@@ -472,7 +470,7 @@ def plaid_link_token(body: LinkBody, user: dict = Depends(current_user)):
         with cursor() as cur:
             access = plaid_client.decrypt_token(_own_item(cur, user['id'], body.item_id)['access_token'])
     try:
-        return {'link_token': plaid_client.create_link_token(user['id'], access, body.kind)}
+        return {'link_token': plaid_client.create_link_token(user['id'], access)}
     except PlaidError as exc:
         raise HTTPException(502, f'Plaid: {exc.message}')
 

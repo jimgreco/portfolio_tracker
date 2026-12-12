@@ -56,7 +56,8 @@ class FakePlaid:
             {'investment_transaction_id': 't3', 'account_id': 'a-ira', 'security_id': 's-vti', 'date': '2026-06-10',
              'name': 'DIV VTI', 'type': 'cash', 'subtype': 'dividend', 'amount': -12.5},
         ]
-        self.products = ['investments']
+        self.products = ['transactions']          # as linked today: Investments consented,
+        self.consented = ['transactions', 'investments']   # added on first holdings read
         self.link_bodies = []
         self.error = None
         self.calls = []
@@ -69,7 +70,8 @@ class FakePlaid:
             self.link_bodies.append(body)
             return {'link_token': 'link-123'}
         if path == '/item/get':
-            return {'item': {'products': self.products, 'billed_products': self.products}}
+            return {'item': {'products': self.products, 'billed_products': self.products,
+                             'consented_products': self.consented}}
         if path == '/accounts/get':
             return {'accounts': self.accounts}
         if path == '/item/public_token/exchange':
@@ -155,19 +157,24 @@ class Api(unittest.TestCase):
         self.assertEqual(act['total'], 3)
         self.assertEqual(act['totals'], {'Deposits': 1000, 'Buys': 450, 'Income': 12.5})
 
-    def test_link_token_kinds(self):
+    def test_one_link_token_for_every_institution(self):
         self.post('/api/plaid/link-token', {})
-        self.post('/api/plaid/link-token', {'kind': 'liabilities'})
-        self.post('/api/plaid/link-token', {'kind': 'checking'}, status=422)
-        self.assertEqual([b['products'] for b in self.plaid.link_bodies], [['investments'], ['liabilities']])
+        body = self.plaid.link_bodies[-1]
+        self.assertEqual(body['products'], ['transactions'])
+        self.assertEqual(body['additional_consented_products'], ['investments'])
 
-    def test_card_connection_never_calls_investments_endpoints(self):
-        self.plaid.products = ['liabilities']
-        self.plaid.accounts = [a for a in self.plaid.accounts if a['type'] == 'credit']
+    def test_bank_and_card_connection_never_calls_investments_endpoints(self):
+        self.plaid.accounts = [a for a in self.plaid.accounts if a['type'] != 'investment']
         self.assertTrue(self.link()['sync']['ok'])
         self.assertFalse([c for c in self.plaid.calls if c.startswith('/investments/')])
         s = self.get('/api/summary')
-        self.assertEqual((s['net_worth'], s['liabilities']), (-100, 100))
+        self.assertEqual((s['net_worth'], s['liabilities']), (300 - 100, 100))
+
+    def test_investment_account_without_consent_keeps_its_balance_only(self):
+        self.plaid.products, self.plaid.consented = ['liabilities'], ['liabilities']
+        self.assertTrue(self.link()['sync']['ok'])
+        self.assertFalse([c for c in self.plaid.calls if c.startswith('/investments/')])
+        self.assertEqual(self.get('/api/summary')['net_worth'], 1500 + 300 - 100)
 
     def test_resync_is_idempotent_and_drops_sold_positions(self):
         self.link()
