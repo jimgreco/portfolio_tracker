@@ -74,5 +74,10 @@ PORTFOLIO_TEST_DATABASE_URL=postgresql://localhost/portfolio_test python -m unit
   update `tables.json` in consolidated-deploy in the same change when tables
   are added, dropped or renamed. Migrations are run by hand on the host
   (deploy/RUNBOOK.md) before the release that needs them.
+- `GET /api/weekly-summary` is for the weekly-review routine only: its own bearer
+  token (`WEEKLY_SUMMARY_TOKEN_SHA256`, bound to `WEEKLY_SUMMARY_EMAIL`), a 404
+  for anything else, read-only. The token is accepted nowhere else and a session
+  is not accepted there. Keep its `data` shape in step with weekly-review's
+  `docs/weekly-summary-contract.md`.
 - A merge to `main` releases. Put `[skip ci]` in the squash subject for
   changes that must not release.

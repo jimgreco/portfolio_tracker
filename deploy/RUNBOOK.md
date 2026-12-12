@@ -80,3 +80,43 @@ The migrator password is not kept: to run a later migration, set a new one
 Per the app standard: install `backup-pilot-portfolio.{service,timer}`, widen
 the two IAM policies to the `portfolio/` prefix, run the backup and restore
 test once by hand, then run the freshness workflow.
+
+## 6. Weekly review (optional)
+
+`GET /api/weekly-summary?week=<Monday>` gives the weekly-review routine one
+week of net worth: where it ended, the change split into deposits, accounts
+added or closed and market movement, the biggest movers, and how far the
+figures can be trusted (manual accounts with no recent value, linked accounts
+that stopped syncing, connections that need attention). The contract is in
+`jimgreco/weekly-review` `docs/weekly-summary-contract.md`; the steps below
+mirror its `deploy/RUNBOOK.md` §1 and §3.
+
+1. On the Mac, make a token and its hash, as for the other apps:
+
+   ```bash
+   mkdir -p ~/.weekly-review-tokens && cd ~/.weekly-review-tokens && umask 077
+   openssl rand -base64 32 | tr -d '=+/' | cut -c1-40 > portfolio.token
+   printf %s "$(cat portfolio.token)" | shasum -a 256 | cut -d' ' -f1 > portfolio.sha256
+   ```
+
+2. Add to `~/deploy/portfolio.env` on the host, then recreate only the
+   `portfolio` service with its recorded Compose files (a configuration change
+   of its own, not part of a release):
+
+   ```
+   WEEKLY_SUMMARY_TOKEN_SHA256=<contents of portfolio.sha256>
+   WEEKLY_SUMMARY_EMAIL=<the Google email you sign in with>
+   ```
+
+   Until both are set the route is a 404. The token opens this one read-only
+   route and nothing else; a signed-in session does not open it.
+3. Check from the Mac: the first prints `404`, the second a JSON envelope with
+   `"app":"portfolio"`.
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' "https://portfolio.jim-greco.com/api/weekly-summary?week=2026-12-07"
+   curl -s -H "Authorization: Bearer $(cat ~/.weekly-review-tokens/portfolio.token)" "https://portfolio.jim-greco.com/api/weekly-summary?week=2026-12-07" | head -c 300; echo
+   ```
+
+4. Give the routine's cloud environment the host and the token
+   (weekly-review `deploy/RUNBOOK.md` §8).

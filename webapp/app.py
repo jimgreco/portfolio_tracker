@@ -7,7 +7,10 @@ manual accounts and holdings cover everything else.
 Auth: Google OAuth, limited to ALLOWED_EMAILS. LOCAL_DEV=true bypasses it with
 a local user and applies migrations on startup (never in production).
 """
+import hashlib
+import hmac
 import os
+import re
 import secrets
 import threading
 import time
@@ -51,6 +54,13 @@ VERSION = open(os.path.join(os.path.dirname(__file__), 'VERSION')).read().strip(
 SESSION_MAX_AGE = 30 * 24 * 3600
 SYNC_HOURS = float(os.getenv('PLAID_SYNC_HOURS', '6'))
 SCHEDULER_SECONDS = 600
+# Read-only weekly summary for the weekly-review routine (its own token, bound to
+# one user's email). Either unset: the route is a 404.
+WEEKLY_SUMMARY_TOKEN_SHA256 = os.getenv('WEEKLY_SUMMARY_TOKEN_SHA256', '').strip().lower()
+WEEKLY_SUMMARY_EMAIL = os.getenv('WEEKLY_SUMMARY_EMAIL', '').strip().lower()
+# A manual account with no recorded value for this long is flagged as stale.
+STALE_MANUAL_DAYS = 35
+STALE_LINKED_DAYS = 3
 
 MANUAL_CATEGORIES = ['Taxable', 'Retirement', 'Education & health', 'Cash', 'Real estate', 'Private',
                      'Crypto', 'Vehicles', 'Other', 'Loans', 'Credit cards']
@@ -741,21 +751,8 @@ def networth(granularity: str = Query('daily', pattern='^(daily|weekly|monthly|a
     return {'granularity': granularity, 'range': range, 'group': group, 'points': points, 'series': series}
 
 
-@app.get('/api/flows')
-def flows(granularity: str = Query('monthly', pattern='^(weekly|monthly|annual)$'),
-          range: str = Query('1Y', pattern='^(3M|6M|YTD|1Y|3Y|5Y|ALL)$'),
-          user: dict = Depends(current_user)):
-    """Change in net worth per period, split into net deposits and market movement,
-    plus investment income (dividends and interest) from linked activity."""
-    with cursor() as cur:
-        days, groups = net_worth_daily(cur, user['id'], 'total')
-        accounts = load_accounts(cur, user['id'])
-        obs = load_observations(cur, [a['id'] for a in accounts])
-        cur.execute("""SELECT t.day, t.type, t.subtype, t.amount FROM investment_transactions t
-                       JOIN accounts a ON a.id = t.account_id WHERE a.user_id = %s AND a.included""", (user['id'],))
-        txns = cur.fetchall()
-    if not days:
-        return {'periods': []}
+def flow_maps(accounts, obs, txns, days):
+    """({day: net deposits}, {day: investment income}, {day: value of accounts added or closed})."""
     deposits, income = defaultdict(float), defaultdict(float)
     for t in txns:
         sub = (t['subtype'] or '').lower()
@@ -777,6 +774,25 @@ def flows(granularity: str = Query('monthly', pattern='^(weekly|monthly|annual)$
             last = [v for d, v in o if d <= a['closed_on']]
             if last:
                 opened[a['closed_on'] + timedelta(days=1)] -= sign * last[-1]
+    return deposits, income, opened
+
+
+@app.get('/api/flows')
+def flows(granularity: str = Query('monthly', pattern='^(weekly|monthly|annual)$'),
+          range: str = Query('1Y', pattern='^(3M|6M|YTD|1Y|3Y|5Y|ALL)$'),
+          user: dict = Depends(current_user)):
+    """Change in net worth per period, split into net deposits and market movement,
+    plus investment income (dividends and interest) from linked activity."""
+    with cursor() as cur:
+        days, groups = net_worth_daily(cur, user['id'], 'total')
+        accounts = load_accounts(cur, user['id'])
+        obs = load_observations(cur, [a['id'] for a in accounts])
+        cur.execute("""SELECT t.day, t.type, t.subtype, t.amount FROM investment_transactions t
+                       JOIN accounts a ON a.id = t.account_id WHERE a.user_id = %s AND a.included""", (user['id'],))
+        txns = cur.fetchall()
+    if not days:
+        return {'periods': []}
+    deposits, income, opened = flow_maps(accounts, obs, txns, days)
     totals = groups['Net worth']
     periods = history.flows_by_period(days, totals, deposits, granularity, opened)
     start = history.range_start(range, days[-1], days[0])
@@ -786,6 +802,143 @@ def flows(granularity: str = Query('monthly', pattern='^(weekly|monthly|annual)$
         inc[history.period_key(d, granularity)] += v
     out = [{**p, 'income': round(inc.get(p['period'], 0.0), 2)} for p in periods if p['period'] >= start_key]
     return {'granularity': granularity, 'periods': out}
+
+
+# ── Weekly summary (weekly-review routine) ───────────────────────────────────────
+def _summary_token_ok(request):
+    """The weekly-summary token, and only on that route. Never a session."""
+    if not re.fullmatch(r'[0-9a-f]{64}', WEEKLY_SUMMARY_TOKEN_SHA256) or not WEEKLY_SUMMARY_EMAIL:
+        return False
+    m = re.fullmatch(r'Bearer (\S{20,256})', request.headers.get('authorization') or '')
+    if not m:
+        return False
+    return hmac.compare_digest(hashlib.sha256(m.group(1).encode()).hexdigest(), WEEKLY_SUMMARY_TOKEN_SHA256)
+
+
+def _pct(change, base):
+    return None if not base else round(change / abs(base) * 100, 2)
+
+
+def weekly_summary_data(cur, user_id, monday):
+    """One Monday-Sunday week of net worth for the weekly review: where it ended,
+    what moved it, and how far the figures can be trusted. A week in progress
+    ends today."""
+    accounts = load_accounts(cur, user_id)
+    obs = load_observations(cur, [a['id'] for a in accounts])
+    first = history.first_day(obs)
+    end = min(monday + timedelta(days=6), today())
+    if not first or end < first or monday > today():
+        return {'status': 'no-data', 'firstDay': first.isoformat() if first else None}
+    days = history.days_between(first, today())
+    ents = entities_for(accounts)
+    cur.execute("""SELECT t.day, t.type, t.subtype, t.amount FROM investment_transactions t
+                   JOIN accounts a ON a.id = t.account_id WHERE a.user_id = %s AND a.included""", (user_id,))
+    deposits, income, opened = flow_maps(accounts, obs, cur.fetchall(), days)
+    totals = history.grouped_daily(ents, obs, days, lambda e: 'all').get('all', [0.0] * len(days))
+    kinds = history.grouped_daily(ents, obs, days, lambda e: 'liabilities' if e['sign'] < 0 else 'assets')
+    by_account = history.grouped_daily(ents, obs, days, lambda e: e['account']['id'])
+    by_category = history.grouped_daily(ents, obs, days, lambda e: e['account']['category'])
+    classes = class_series(cur, accounts, obs, days)
+
+    def at(series, day):
+        # Before the first observation the opening value stands in, as in /api/flows.
+        return series[min(max((day - first).days, 0), len(series) - 1)]
+
+    def period(base, close):
+        """Change from the close of `base` to the close of `close`, split by cause."""
+        lo, hi = max(base + timedelta(days=1), first + timedelta(days=1)), close
+        span = history.days_between(lo, hi) if lo <= hi else []
+        change = round(at(totals, close) - at(totals, base), 2)
+        dep = round(sum(deposits.get(d, 0.0) for d in span), 2)
+        added = round(sum(opened.get(d, 0.0) for d in span), 2)
+        return {'since': max(base, first).isoformat(), 'netWorth': round(at(totals, close), 2),
+                'change': change, 'changePct': _pct(change, at(totals, base)),
+                'deposits': dep, 'accountsAddedOrClosed': added, 'market': round(change - dep - added, 2),
+                'income': round(sum(income.get(d, 0.0) for d in span), 2)}
+
+    base = monday - timedelta(days=1)
+    current = period(base, end)
+    current.update({
+        'assets': round(at(kinds.get('assets', [0.0]), end), 2),
+        'liabilities': round(-at(kinds.get('liabilities', [0.0]), end), 2),
+        'byCategory': sorted(({'name': k, 'value': round(at(v, end), 2), 'change': round(at(v, end) - at(v, base), 2)}
+                              for k, v in by_category.items() if at(v, end) or at(v, base)), key=lambda r: -abs(r['value'])),
+        'byAssetClass': sorted(({'name': k, 'value': round(at(v, end), 2), 'change': round(at(v, end) - at(v, base), 2)}
+                                for k, v in classes.items() if at(v, end) or at(v, base)), key=lambda r: -abs(r['value'])),
+    })
+    movers = []
+    for a in accounts:
+        series = by_account.get(a['id'])
+        if not series:
+            continue
+        change = round(at(series, end) - at(series, base), 2)
+        if change:
+            movers.append({'name': a['name'], 'institution': a['institution'], 'category': a['category'],
+                           'source': a['source'], 'value': round(at(series, end), 2), 'change': change})
+    current['movers'] = sorted(movers, key=lambda r: -abs(r['change']))[:8]
+
+    month_base = end.replace(day=1) - timedelta(days=1)
+    previous = period(base - timedelta(days=7), base) if base >= first else None
+
+    # How far to trust it: linked accounts refresh themselves; manual ones are
+    # only as fresh as their last recorded value.
+    live = [a for a in accounts if not a['closed_on'] or a['closed_on'] >= end]
+    gross = manual_gross = 0.0
+    stale_manual, stale_linked, manual_count = [], [], 0
+    for a in live:
+        seen = [d for d, _ in obs.get(a['id'], []) if d <= end]
+        if not seen:
+            continue
+        value = abs(at(by_account[a['id']], end))
+        gross += value
+        age = (end - seen[-1]).days
+        row = {'name': a['name'], 'institution': a['institution'], 'category': a['category'],
+               'value': round(at(by_account[a['id']], end), 2), 'lastValued': seen[-1].isoformat(), 'daysOld': age}
+        if a['source'] == 'manual':
+            manual_count += 1
+            manual_gross += value
+            if age > STALE_MANUAL_DAYS:
+                stale_manual.append(row)
+        elif age > STALE_LINKED_DAYS:
+            stale_linked.append(row)
+    cur.execute('SELECT institution_name, status FROM plaid_items WHERE user_id = %s AND status <> %s', (user_id, 'ok'))
+    quality = {
+        'accounts': len(live), 'manualAccounts': manual_count,
+        'manualSharePct': None if not gross else round(manual_gross / gross * 100, 1),
+        'staleManual': sorted(stale_manual, key=lambda r: -abs(r['value']))[:12],
+        'staleLinked': sorted(stale_linked, key=lambda r: -abs(r['value']))[:12],
+        'staleValue': round(sum(abs(r['value']) for r in stale_manual + stale_linked), 2),
+        'connectionProblems': [{'institution': r['institution_name'], 'status': r['status']} for r in cur.fetchall()],
+    }
+    return {'status': 'ok', 'asOf': end.isoformat(), 'partialWeek': end < monday + timedelta(days=6),
+            'current': current, 'previous': previous,
+            'monthToDate': period(month_base, end) if month_base >= first else None,
+            'quality': quality}
+
+
+@app.get('/api/weekly-summary')
+def weekly_summary(request: Request, week: str = ''):
+    """Contract: weekly-review docs/weekly-summary-contract.md. 404 unless the
+    route is configured and the token matches; the token works nowhere else."""
+    if not _summary_token_ok(request):
+        return JSONResponse({'error': 'not found'}, status_code=404)
+    try:
+        monday = date.fromisoformat(week) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', week) else None
+    except ValueError:
+        monday = None
+    if monday is None or monday.weekday() != 0:
+        return JSONResponse({'error': 'week must be a Monday (YYYY-MM-DD)'}, status_code=400)
+    try:
+        with cursor() as cur:
+            cur.execute('SELECT id FROM users WHERE lower(email) = %s', (WEEKLY_SUMMARY_EMAIL,))
+            user = cur.fetchone()
+            data = weekly_summary_data(cur, user['id'], monday) if user else {'status': 'no-account'}
+    except Exception as e:
+        print(f'[weekly-summary] {type(e).__name__}')
+        return JSONResponse({'error': 'internal'}, status_code=500)
+    return {'version': 1, 'app': 'portfolio',
+            'week': {'start': monday.isoformat(), 'end': (monday + timedelta(days=6)).isoformat()},
+            'generatedAt': datetime.now(timezone.utc).isoformat(), 'data': data}
 
 
 # ── Accounts ─────────────────────────────────────────────────────────────────────
