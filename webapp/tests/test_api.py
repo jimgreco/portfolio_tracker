@@ -250,6 +250,26 @@ class Api(unittest.TestCase):
         self.post(f'/api/accounts/{aid}/holdings/{sid}', method='DELETE')
         self.assertEqual(self.get('/api/summary')['net_worth'], 0)
 
+    def test_watch_holding_keeps_brand_and_reference_and_revalues(self):
+        aid = self.post('/api/accounts', {'name': 'Watches', 'category': 'Collectibles'})['id']
+        self.post(f'/api/accounts/{aid}/holdings', {'brand': 'Rolex', 'asset_class': 'Collectibles', 'value': 1},
+                  status=422)
+        self.post(f'/api/accounts/{aid}/holdings', {'brand': 'Rolex', 'reference': 'x y!', 'asset_class': 'Collectibles',
+                                                    'value': 1}, status=422)
+        sid = self.post(f'/api/accounts/{aid}/holdings', {'brand': ' Rolex ', 'reference': '126610 ln',
+                                                          'asset_class': 'Collectibles', 'value': 14000,
+                                                          'cost_basis': 10250})['security_id']
+        h = self.get(f'/api/accounts/{aid}')['holdings'][0]
+        self.assertEqual((h['name'], h['brand'], h['reference'], h['price_source']),
+                         ('Rolex 126610LN', 'Rolex', '126610LN', 'manual'))
+        self.assertEqual(self.get('/api/summary')['allocation']['asset_class'], [{'name': 'Collectibles', 'value': 14000}])
+        app.today = lambda: TODAY + timedelta(days=1)
+        with app.cursor() as cur:
+            app.record_manual_price(cur, sid, 15000, app.today(), 'watch-market')
+        d = self.get(f'/api/accounts/{aid}')
+        self.assertEqual((d['holdings'][0]['value'], d['holdings'][0]['price_source']), (15000, 'watch-market'))
+        self.assertEqual(d['history']['values'][-2:], [14000, 15000])
+
     def test_linked_holdings_cannot_be_edited_and_linked_accounts_not_deleted(self):
         self.link()
         ira = next(a for a in self.get('/api/accounts')['accounts'] if a['name'] == 'IRA')['id']
@@ -420,6 +440,53 @@ class Api(unittest.TestCase):
         self.home('POST', '/api/home-values/99999', {'value': 5}, status=404)
         self.assertEqual(next(h for h in self.home('GET', '/api/home-values')['homes'] if h['id'] == house)['value'], 1050000)
 
+
+    # ── Watch values (monthly routine) ──────────────────────────────────────
+    def test_watch_values_are_off_unless_turned_on(self):
+        aid = self.post('/api/accounts', {'name': 'Watches', 'category': 'Collectibles'})['id']
+        sid = self.post(f'/api/accounts/{aid}/holdings', {'brand': 'Rolex', 'reference': '126610LN',
+                                                          'asset_class': 'Collectibles', 'value': 14000})['security_id']
+        self.summary_on()
+        self.home('GET', '/api/watch-values', status=404)
+        self.home('POST', f'/api/watch-values/{sid}', {'price': 14500}, status=404)
+        app.WATCH_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'WATCH_VALUES_WRITE', False)
+        self.home('GET', '/api/watch-values', token='x' * 30, status=404)
+        self.assertEqual(len(self.home('GET', '/api/watch-values')['watches']), 1)
+        self.home('POST', f'/api/watch-values/{sid}', {'price': 14500}, status=403, header=False)
+        # Home values being on does not open watch values, nor the reverse.
+        app.WATCH_VALUES_WRITE = False
+        app.HOME_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'HOME_VALUES_WRITE', False)
+        self.home('GET', '/api/watch-values', status=404)
+
+    def test_watch_values_list_and_record_within_bounds(self):
+        aid = self.post('/api/accounts', {'name': 'Watches', 'category': 'Collectibles'})['id']
+        sub = self.post(f'/api/accounts/{aid}/holdings', {'brand': 'Rolex', 'reference': '126610LN', 'name': 'Submariner',
+                                                          'asset_class': 'Collectibles', 'quantity': 2,
+                                                          'price': 14000})['security_id']
+        art = self.post(f'/api/accounts/{aid}/holdings', {'name': 'Painting', 'asset_class': 'Collectibles',
+                                                          'value': 5000})['security_id']
+        self.summary_on()
+        app.WATCH_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'WATCH_VALUES_WRITE', False)
+
+        listed = self.home('GET', '/api/watch-values')
+        self.assertEqual([listed['asOf'], listed['maxMovePct']], ['2026-06-15', 20])
+        self.assertEqual(listed['watches'], [{'id': sub, 'name': 'Submariner', 'brand': 'Rolex', 'reference': '126610LN',
+                                              'quantity': 2, 'price': 14000, 'lastValued': '2026-06-15'}])
+        app.today = lambda: TODAY + timedelta(days=30)
+        self.assertEqual(self.home('POST', f'/api/watch-values/{sub}', {'price': 14700.004}),
+                         {'id': sub, 'day': '2026-07-15', 'price': 14700.0, 'previous': 14000})
+        self.assertEqual(self.get('/api/summary')['net_worth'], 2 * 14700 + 5000)
+        self.assertIn('must be entered in the app',
+                      self.home('POST', f'/api/watch-values/{sub}', {'price': 20000}, status=422)['error'])
+        self.home('POST', f'/api/watch-values/{art}', {'price': 6000}, status=404)
+        self.home('POST', f'/api/watch-values/{sub}', {'price': 0}, status=422)
+        self.home('POST', '/api/watch-values/99999', {'price': 5}, status=404)
+        # A watch in a closed account is no longer offered.
+        self.post(f'/api/accounts/{aid}', {'closed_on': '2026-07-15'}, method='PATCH')
+        self.assertEqual(self.home('GET', '/api/watch-values')['watches'], [])
 
 if __name__ == '__main__':
     unittest.main()

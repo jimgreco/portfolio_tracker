@@ -557,7 +557,7 @@ async function viewAccount(main, id) {
     </div>
     <div class="card scroll" style="margin-bottom:16px"><div class="card-head"><h2>Holdings</h2></div>
       ${d.holdings.length ? `<table><thead><tr><th>Asset</th><th>Class</th><th class="n">Quantity</th><th class="n">Price</th><th class="n">Value</th><th class="n">Weight</th><th class="n">Cost basis</th><th class="n">Gain</th>${manual ? '<th></th>' : ''}</tr></thead>
-      <tbody>${d.holdings.map(x => `<tr><td><a href="#/assets/${x.security_id}"><span class="tick">${esc(x.ticker || '')}</span></a> <span class="muted">${esc(x.name)}</span></td>
+      <tbody>${d.holdings.map(x => `<tr><td><a href="#/assets/${x.security_id}"><span class="tick">${esc(x.ticker || '')}</span></a> <span class="muted">${esc(x.name)}</span>${x.reference ? `<div class="small muted">${esc(x.brand)} ${esc(x.reference)}${x.price_source === 'watch-market' && x.price_as_of ? ` · market price ${esc(x.price_as_of)}` : ''}</div>` : ''}</td>
         <td class="nowrap"><span class="dot" style="background:${classColor(x.asset_class)}"></span>${esc(x.asset_class)}</td>
         <td class="n">${fmtQty(x.quantity)}</td><td class="n">${fmtMoney(x.price, 2)}</td><td class="n">${fmtMoney(x.value)}</td>
         <td class="n">${totalValue ? (x.value / totalValue * 100).toFixed(1) + '%' : '—'}</td>
@@ -606,13 +606,15 @@ function holdingDialog(accountId, h = null) {
     <div class="row"><label>Ticker<input name="ticker" maxlength="20" value="${esc(h?.ticker || '')}" placeholder="optional, e.g. VTI"></label>
     <label>Asset class<select name="asset_class">${ME.asset_classes.map(c => `<option ${c === (h?.asset_class || 'Stocks') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
     <label>Name<input name="name" maxlength="200" value="${esc(h?.name || '')}" placeholder="defaults to the ticker"></label>
+    <div class="row"><label>Brand<input name="brand" maxlength="60" value="${esc(h?.brand || '')}" placeholder="watches: e.g. Rolex"></label>
+    <label>Reference<input name="reference" maxlength="40" value="${esc(h?.reference || '')}" placeholder="e.g. 126610LN"></label></div>
     <div class="row"><label>Quantity<input name="quantity" inputmode="decimal" value="${h?.quantity ?? ''}"></label>
     <label>Price<input name="price" inputmode="decimal" value="${h?.price ?? ''}" placeholder="blank: latest close if linked"></label></div>
     <div class="row"><label>…or total value<input name="value" inputmode="decimal" placeholder="for things without a price"></label>
     <label>Cost basis<input name="cost_basis" inputmode="decimal" value="${h?.cost_basis ?? ''}"></label></div>
-    <p class="small muted" style="margin:0">A ticker that any linked account also holds follows that account's daily close.</p>${del}`,
+    <p class="small muted" style="margin:0">A ticker that any linked account also holds follows that account's daily close. A watch with its brand and reference follows its market price.</p>${del}`,
   f => {
-    const body = {name: f.name, ticker: f.ticker || null, asset_class: f.asset_class, quantity: numOrNull(f.quantity),
+    const body = {name: f.name, ticker: f.ticker || null, brand: f.brand || null, reference: f.reference || null, asset_class: f.asset_class, quantity: numOrNull(f.quantity),
       price: numOrNull(f.price), value: numOrNull(f.value), cost_basis: numOrNull(f.cost_basis)};
     return h ? api(`/api/accounts/${accountId}/holdings/${h.security_id}`, {method: 'PUT', body})
              : api(`/api/accounts/${accountId}/holdings`, {method: 'POST', body});
