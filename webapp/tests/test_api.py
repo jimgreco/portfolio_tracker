@@ -373,6 +373,53 @@ class Api(unittest.TestCase):
         self.assertEqual(self.weekly('2026-06-15')['data']['quality']['connectionProblems'],
                          [{'institution': 'Fidelity', 'status': 'login_required'}])
 
+    # ── Home values (monthly routine) ───────────────────────────────────────
+    def home(self, method, path, body=None, token=None, status=200, header=True):
+        headers = {'Authorization': f'Bearer {token or self.SUMMARY_TOKEN}'}
+        if header:
+            headers.update(H)
+        r = self.client.request(method, path, json=body, headers=headers)
+        self.assertEqual(r.status_code, status, r.text)
+        return r.json()
+
+    def test_home_values_are_off_unless_turned_on(self):
+        self.post('/api/accounts', {'name': '1 Main St', 'category': 'Real estate', 'value': 500000})
+        self.summary_on()
+        self.home('GET', '/api/home-values', status=404)
+        self.home('POST', '/api/home-values/1', {'value': 510000}, status=404)
+        app.HOME_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'HOME_VALUES_WRITE', False)
+        self.home('GET', '/api/home-values', token='x' * 30, status=404)
+        self.assertEqual(len(self.home('GET', '/api/home-values')['homes']), 1)
+        # The header a cross-site form cannot set is still required to write.
+        self.home('POST', '/api/home-values/1', {'value': 510000}, status=403, header=False)
+
+    def test_home_values_list_and_record_within_bounds(self):
+        house = self.post('/api/accounts', {'name': 'Beach house', 'category': 'Real estate', 'value': 1000000,
+                                            'value_day': '2026-05-01', 'notes': 'Bought 2019\nAddress: 33 Stratton Sq, East Hampton, NY'})['id']
+        flat = self.post('/api/accounts', {'name': '145 Lexington Ave, New York, NY', 'category': 'Real estate', 'value': 2000000})['id']
+        self.post('/api/accounts', {'name': 'Mortgage', 'category': 'Real estate', 'kind': 'liability', 'value': 900000})
+        car = self.post('/api/accounts', {'name': 'Car', 'category': 'Vehicles', 'value': 20000})['id']
+        self.summary_on()
+        app.HOME_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'HOME_VALUES_WRITE', False)
+
+        listed = self.home('GET', '/api/home-values')
+        self.assertEqual([listed['asOf'], listed['maxMovePct']], ['2026-06-15', 20])
+        self.assertEqual({h['id']: (h['address'], h['value'], h['lastValued']) for h in listed['homes']}, {
+            house: ('33 Stratton Sq, East Hampton, NY', 1000000, '2026-05-01'),
+            flat: ('145 Lexington Ave, New York, NY', 2000000, '2026-06-15')})
+
+        self.assertEqual(self.home('POST', f'/api/home-values/{house}', {'value': 1050000.004}),
+                         {'id': house, 'day': '2026-06-15', 'value': 1050000.0, 'previous': 1000000})
+        self.assertEqual(next(h for h in self.home('GET', '/api/home-values')['homes'] if h['id'] == house)['value'], 1050000)
+        # A move of more than 20% is refused, and so is anything that is not a home.
+        self.assertIn('must be entered in the app', self.home('POST', f'/api/home-values/{house}', {'value': 1300000}, status=422)['error'])
+        self.home('POST', f'/api/home-values/{car}', {'value': 21000}, status=404)
+        self.home('POST', f'/api/home-values/{house}', {'value': -5}, status=422)
+        self.home('POST', '/api/home-values/99999', {'value': 5}, status=404)
+        self.assertEqual(next(h for h in self.home('GET', '/api/home-values')['homes'] if h['id'] == house)['value'], 1050000)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -120,3 +120,28 @@ mirror its `deploy/RUNBOOK.md` §1 and §3.
 
 4. Give the routine's cloud environment the host and the token
    (weekly-review `deploy/RUNBOOK.md` §8).
+
+## 7. Home values (optional)
+
+A monthly Claude routine (weekly-review `routine/HOME_VALUES.md`) looks up each
+home's estimate on Zillow and records it here, so the largest manual values do
+not go stale.
+
+- `GET /api/home-values` lists the homes it may revalue: open manual assets in
+  the **Real estate** category whose value is entered directly. Each is looked
+  up by the `Address:` line in the account's notes, or by the account's name
+  when there is none, so give each home one or the other.
+- `POST /api/home-values/<id>` with `{"value": N}` records today's value. It is
+  refused when the value is more than 20% from the last one (enter those in the
+  app), for anything that is not such a home, and for a home with no value yet.
+
+Both use the weekly-summary token (§6) and are a 404 unless this is also set in
+`~/deploy/portfolio.env`:
+
+```
+HOME_VALUES_WRITE=true
+```
+
+Recreate the `portfolio` service after adding it. This is the one write the
+summary token can make; without the variable the token stays read-only. To stop
+the routine's writes, remove the variable and recreate the service.
