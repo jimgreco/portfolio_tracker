@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py history.py plaid_client.py migrate.py index.html VERSION ./
+COPY app.py cellartracker.py history.py plaid_client.py migrate.py index.html VERSION ./
 COPY db ./db
 ARG APP_BUILD=dev
 ENV APP_BUILD=$APP_BUILD PORT=8793
