@@ -11,6 +11,7 @@ Investment and net worth tracker. FastAPI + PostgreSQL + one static page
 webapp/
   app.py            API, auth, Plaid sync, scheduler (one uvicorn worker)
   plaid_client.py   Plaid HTTP calls and row mapping; no database access
+  cellartracker.py  CellarTracker export: the wine cellar's value; no database access
   history.py        pure history math (carry-forward, resampling, flows)
   migrate.py        applies db/NNN_*.sql; never run by the server in production
   db/               migrations, applied once each, in order
@@ -83,5 +84,9 @@ PORTFOLIO_TEST_DATABASE_URL=postgresql://localhost/portfolio_test python -m unit
   home-value routine record today's value for a manual real-estate asset. They
   take the weekly-summary token, are a 404 unless `HOME_VALUES_WRITE=true`, and
   refuse a move of more than 20%. Nothing else may be made writable by that token.
+- A manual asset account with a `Value: CellarTracker` line in its notes takes
+  its value from CellarTracker once a day (`cellartracker.py`, Inventory
+  export, `CELLARTRACKER_USER`/`CELLARTRACKER_PASSWORD`). The export URL holds
+  the password: never put it in an error or a log line.
 - A merge to `main` releases. Put `[skip ci]` in the squash subject for
   changes that must not release.
