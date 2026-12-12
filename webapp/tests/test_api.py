@@ -56,6 +56,8 @@ class FakePlaid:
             {'investment_transaction_id': 't3', 'account_id': 'a-ira', 'security_id': 's-vti', 'date': '2026-06-10',
              'name': 'DIV VTI', 'type': 'cash', 'subtype': 'dividend', 'amount': -12.5},
         ]
+        self.products = ['investments']
+        self.link_bodies = []
         self.error = None
         self.calls = []
 
@@ -64,7 +66,12 @@ class FakePlaid:
         if self.error and path != '/item/remove':
             raise PlaidError(self.error)
         if path == '/link/token/create':
+            self.link_bodies.append(body)
             return {'link_token': 'link-123'}
+        if path == '/item/get':
+            return {'item': {'products': self.products, 'billed_products': self.products}}
+        if path == '/accounts/get':
+            return {'accounts': self.accounts}
         if path == '/item/public_token/exchange':
             return {'access_token': 'access-abc', 'item_id': 'item-1'}
         if path == '/investments/holdings/get':
@@ -147,6 +154,20 @@ class Api(unittest.TestCase):
         act = self.get('/api/activity')
         self.assertEqual(act['total'], 3)
         self.assertEqual(act['totals'], {'Deposits': 1000, 'Buys': 450, 'Income': 12.5})
+
+    def test_link_token_kinds(self):
+        self.post('/api/plaid/link-token', {})
+        self.post('/api/plaid/link-token', {'kind': 'liabilities'})
+        self.post('/api/plaid/link-token', {'kind': 'checking'}, status=422)
+        self.assertEqual([b['products'] for b in self.plaid.link_bodies], [['investments'], ['liabilities']])
+
+    def test_card_connection_never_calls_investments_endpoints(self):
+        self.plaid.products = ['liabilities']
+        self.plaid.accounts = [a for a in self.plaid.accounts if a['type'] == 'credit']
+        self.assertTrue(self.link()['sync']['ok'])
+        self.assertFalse([c for c in self.plaid.calls if c.startswith('/investments/')])
+        s = self.get('/api/summary')
+        self.assertEqual((s['net_worth'], s['liabilities']), (-100, 100))
 
     def test_resync_is_idempotent_and_drops_sold_positions(self):
         self.link()

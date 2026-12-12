@@ -79,14 +79,21 @@ def post(path, body, timeout=45):
     return data
 
 
-def create_link_token(client_user_id, access_token=None):
-    """A Link token for a new connection, or update mode when access_token is given."""
+# What a new connection asks Plaid for. Link lists only institutions and
+# accounts that support every product asked for, so credit cards and loans need
+# their own kind of connection: an investments-only token never shows them.
+LINK_PRODUCTS = {'investments': ['investments'], 'liabilities': ['liabilities']}
+
+
+def create_link_token(client_user_id, access_token=None, kind='investments'):
+    """A Link token for a new connection of this kind, or update mode when
+    access_token is given."""
     body = {'client_name': 'Portfolio', 'language': 'en', 'country_codes': ['US'],
             'user': {'client_user_id': str(client_user_id)}}
     if access_token:
         body['access_token'] = access_token
     else:
-        body['products'] = ['investments']
+        body['products'] = LINK_PRODUCTS[kind]
     if redirect_uri():
         body['redirect_uri'] = redirect_uri()
     return post('/link/token/create', body)['link_token']
@@ -113,9 +120,19 @@ def remove_item(access_token):
     post('/item/remove', {'access_token': access_token})
 
 
-def get_holdings(access_token):
-    """(accounts, holdings, securities). Items without investment accounts
-    (a bank linked for its cash balance) fall back to /accounts/get."""
+def has_investments(access_token):
+    """Whether the item was linked with the investments product. Calling an
+    investments endpoint on an item without it makes Plaid try to add the
+    product (and bill for it), so card and loan connections never do."""
+    item = post('/item/get', {'access_token': access_token})['item']
+    return 'investments' in set(item.get('products') or []) | set(item.get('billed_products') or [])
+
+
+def get_holdings(access_token, investments=True):
+    """(accounts, holdings, securities). Items without investments, or without
+    investment accounts, fall back to /accounts/get."""
+    if not investments:
+        return post('/accounts/get', {'access_token': access_token})['accounts'], [], []
     try:
         data = post('/investments/holdings/get', {'access_token': access_token}, timeout=90)
     except PlaidError as exc:
