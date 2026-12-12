@@ -286,6 +286,93 @@ class Api(unittest.TestCase):
         self.post(f'/api/accounts/{theirs}/values', {'day': '2026-01-01', 'value': 1}, status=404)
         self.assertEqual(self.get('/api/accounts')['accounts'], [])
 
+    # ── Weekly summary (weekly-review) ──────────────────────────────────────
+    SUMMARY_TOKEN = 'weekly-summary-token-0123456789'
+
+    def summary_on(self, email='local@localhost'):
+        import hashlib
+        old = (app.WEEKLY_SUMMARY_TOKEN_SHA256, app.WEEKLY_SUMMARY_EMAIL)
+        app.WEEKLY_SUMMARY_TOKEN_SHA256 = hashlib.sha256(self.SUMMARY_TOKEN.encode()).hexdigest()
+        app.WEEKLY_SUMMARY_EMAIL = email
+        self.addCleanup(lambda: (setattr(app, 'WEEKLY_SUMMARY_TOKEN_SHA256', old[0]), setattr(app, 'WEEKLY_SUMMARY_EMAIL', old[1])))
+
+    def weekly(self, week, token=None, status=200):
+        r = self.client.get(f'/api/weekly-summary?week={week}',
+                            headers={'Authorization': f'Bearer {token or self.SUMMARY_TOKEN}'})
+        self.assertEqual(r.status_code, status, r.text)
+        return r.json()
+
+    def test_weekly_summary_is_a_404_unless_configured_and_the_token_matches(self):
+        self.assertEqual(self.client.get('/api/weekly-summary?week=2026-06-08').status_code, 404)
+        self.weekly('2026-06-08', status=404)                       # not configured
+        self.summary_on()
+        self.weekly('2026-06-08', token='x' * 30, status=404)       # wrong token
+        self.assertEqual(self.client.get('/api/weekly-summary?week=2026-06-08').status_code, 404)
+        self.assertEqual(self.weekly('2026-06-09', status=400)['error'], 'week must be a Monday (YYYY-MM-DD)')
+        self.weekly('nope', status=400)
+        # The token opens nothing else, and a session does not open this route.
+        app.LOCAL_DEV = False
+        self.addCleanup(setattr, app, 'LOCAL_DEV', True)
+        r = self.client.get('/api/summary', headers={'Authorization': f'Bearer {self.SUMMARY_TOKEN}'})
+        self.assertEqual(r.status_code, 401)
+
+    def test_weekly_summary_unknown_email_and_empty_history(self):
+        self.summary_on('nobody@example.com')
+        body = self.weekly('2026-06-08')
+        self.assertEqual([body['version'], body['app'], body['week']], [1, 'portfolio', {'start': '2026-06-08', 'end': '2026-06-14'}])
+        self.assertEqual(body['data'], {'status': 'no-account'})
+        self.get('/api/me')                                          # creates the local user
+        self.summary_on()
+        self.assertEqual(self.weekly('2026-06-08')['data'], {'status': 'no-data', 'firstDay': None})
+
+    def test_weekly_summary_splits_the_week_and_flags_stale_values(self):
+        house = self.post('/api/accounts', {'name': 'House', 'category': 'Real estate', 'value': 500000, 'value_day': '2026-04-01'})['id']
+        self.post('/api/accounts', {'name': 'Mortgage', 'category': 'Loans', 'kind': 'liability', 'value': 300000, 'value_day': '2026-04-01'})
+        brokerage = self.post('/api/accounts', {'name': 'Brokerage', 'category': 'Taxable', 'value': 1000, 'value_day': '2026-05-20'})['id']
+        for day, value in (('2026-06-03', 1050), ('2026-06-10', 1150), ('2026-06-15', 1300)):
+            self.post(f'/api/accounts/{brokerage}/values', {'day': day, 'value': value})
+        self.post('/api/activity', {'account_id': brokerage, 'day': '2026-06-09', 'type': 'cash', 'subtype': 'deposit', 'amount': -40, 'name': 'Deposit'})
+        self.summary_on()
+
+        d = self.weekly('2026-06-08')['data']                        # a finished week
+        self.assertEqual([d['status'], d['asOf'], d['partialWeek']], ['ok', '2026-06-14', False])
+        c = d['current']
+        self.assertEqual([c['netWorth'], c['assets'], c['liabilities']], [201150, 501150, 300000])
+        self.assertEqual([c['since'], c['change'], c['deposits'], c['market'], c['accountsAddedOrClosed']], ['2026-06-07', 100, 40, 60, 0])
+        self.assertEqual(c['changePct'], 0.05)
+        self.assertEqual(c['movers'], [{'name': 'Brokerage', 'institution': '', 'category': 'Taxable', 'source': 'manual', 'value': 1150, 'change': 100}])
+        self.assertEqual({r['name']: (r['value'], r['change']) for r in c['byCategory']},
+                         {'Real estate': (500000, 0), 'Loans': (-300000, 0), 'Taxable': (1150, 100)})
+        self.assertEqual([d['previous']['since'], d['previous']['change']], ['2026-05-31', 50])
+        self.assertEqual([d['monthToDate']['since'], d['monthToDate']['change'], d['monthToDate']['market']], ['2026-05-31', 150, 110])
+        q = d['quality']
+        self.assertEqual([q['accounts'], q['manualAccounts'], q['manualSharePct']], [3, 3, 100.0])
+        self.assertEqual([(r['name'], r['lastValued'], r['daysOld']) for r in q['staleManual']],
+                         [('House', '2026-04-01', 74), ('Mortgage', '2026-04-01', 74)])
+        self.assertEqual(q['staleValue'], 800000)
+
+        now = self.weekly('2026-06-15')['data']                      # the week in progress ends today
+        self.assertEqual([now['asOf'], now['partialWeek'], now['current']['change']], ['2026-06-15', True, 150])
+        self.assertEqual(self.weekly('2026-06-22')['data']['status'], 'no-data')
+        self.assertEqual(self.weekly('2026-03-02')['data'], {'status': 'no-data', 'firstDay': '2026-04-01'})
+        # An excluded account leaves the summary, as it leaves net worth.
+        self.post(f'/api/accounts/{house}', {'included': False}, method='PATCH')
+        self.assertEqual(self.weekly('2026-06-08')['data']['current']['netWorth'], -298850)
+
+    def test_weekly_summary_linked_accounts_and_connection_problems(self):
+        self.post('/api/accounts', {'name': 'Brokerage', 'category': 'Taxable', 'value': 1000, 'value_day': '2026-05-01'})
+        self.link()  # IRA etc. appear on TODAY with $1,700 net: new accounts, not a gain
+        self.summary_on()
+        d = self.weekly('2026-06-15')['data']
+        self.assertEqual([d['current']['change'], d['current']['accountsAddedOrClosed']], [1700, 1700])
+        self.assertEqual(d['current']['market'], 0)
+        self.assertEqual([d['quality']['manualAccounts'], d['quality']['staleLinked'], d['quality']['connectionProblems']], [1, [], []])
+        self.assertIn('Cash', {r['name'] for r in d['current']['byAssetClass']})
+        with app.cursor() as cur:
+            cur.execute("UPDATE plaid_items SET status = 'login_required'")
+        self.assertEqual(self.weekly('2026-06-15')['data']['quality']['connectionProblems'],
+                         [{'institution': 'Fidelity', 'status': 'login_required'}])
+
 
 if __name__ == '__main__':
     unittest.main()
