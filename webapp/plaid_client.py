@@ -79,21 +79,23 @@ def post(path, body, timeout=45):
     return data
 
 
-# What a new connection asks Plaid for. Link lists only institutions and
-# accounts that support every product asked for, so credit cards and loans need
-# their own kind of connection: an investments-only token never shows them.
-LINK_PRODUCTS = {'investments': ['investments'], 'liabilities': ['liabilities']}
+def create_link_token(client_user_id, access_token=None):
+    """A Link token for a new connection, or update mode when access_token is given.
 
-
-def create_link_token(client_user_id, access_token=None, kind='investments'):
-    """A Link token for a new connection of this kind, or update mode when
-    access_token is given."""
+    One kind of connection covers brokerages, card issuers and banks. Link lists
+    only institutions and accounts that support every product in `products`, so
+    the base is Transactions, which Plaid says every Investments institution and
+    nearly every Liabilities one supports. Investments is consented to but not
+    initialized: it is added (and billed) only when sync first reads holdings,
+    which it does only for items with investment accounts. Card and loan
+    balances come from /accounts/get, so Liabilities is not needed."""
     body = {'client_name': 'Portfolio', 'language': 'en', 'country_codes': ['US'],
             'user': {'client_user_id': str(client_user_id)}}
     if access_token:
         body['access_token'] = access_token
     else:
-        body['products'] = LINK_PRODUCTS[kind]
+        body['products'] = ['transactions']
+        body['additional_consented_products'] = ['investments']
     if redirect_uri():
         body['redirect_uri'] = redirect_uri()
     return post('/link/token/create', body)['link_token']
@@ -120,26 +122,34 @@ def remove_item(access_token):
     post('/item/remove', {'access_token': access_token})
 
 
-def has_investments(access_token):
-    """Whether the item was linked with the investments product. Calling an
-    investments endpoint on an item without it makes Plaid try to add the
-    product (and bill for it), so card and loan connections never do."""
-    item = post('/item/get', {'access_token': access_token})['item']
-    return 'investments' in set(item.get('products') or []) | set(item.get('billed_products') or [])
+def investments_allowed(item):
+    """Whether investments endpoints may be called for this /item/get item: it
+    has the product, or the user consented to it at Link. Calling them on any
+    other item would make Plaid try to add the product."""
+    names = set()
+    for key in ('products', 'billed_products', 'consented_products'):
+        names |= set(item.get(key) or [])
+    return 'investments' in names
 
 
-def get_holdings(access_token, investments=True):
-    """(accounts, holdings, securities). Items without investments, or without
-    investment accounts, fall back to /accounts/get."""
-    if not investments:
-        return post('/accounts/get', {'access_token': access_token})['accounts'], [], []
+def get_holdings(access_token):
+    """(accounts, holdings, securities, investments). Holdings are read only for
+    items with investment accounts that allow investments; every other item
+    (banks, cards, loans) gets balances from /accounts/get. `investments` says
+    whether holdings were read, so sync knows whether to read investment
+    transactions too."""
+    accounts = post('/accounts/get', {'access_token': access_token})['accounts']
+    if not any(a.get('type') == 'investment' for a in accounts):
+        return accounts, [], [], False
+    if not investments_allowed(post('/item/get', {'access_token': access_token})['item']):
+        return accounts, [], [], False
     try:
         data = post('/investments/holdings/get', {'access_token': access_token}, timeout=90)
     except PlaidError as exc:
         if exc.code not in NO_INVESTMENTS_CODES:
             raise
-        return post('/accounts/get', {'access_token': access_token})['accounts'], [], []
-    return data.get('accounts', []), data.get('holdings', []), data.get('securities', [])
+        return accounts, [], [], False
+    return data.get('accounts', []), data.get('holdings', []), data.get('securities', []), True
 
 
 def get_investment_transactions(access_token, start, end):

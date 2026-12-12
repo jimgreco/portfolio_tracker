@@ -754,8 +754,8 @@ const PLAID_KEY = 'portfolio.plaidLink.v1';
 async function viewConnections(main) {
   const d = await api('/api/plaid/items');
   main.innerHTML = `
-    <div class="toolbar"><div><h1>Connections</h1><div class="sub">Linked institutions sync every few hours.</div></div><div class="spacer"></div>
-      ${d.enabled ? '<button class="btn primary" id="connect">+ Investment account</button> <button class="btn" id="connect-card">+ Credit card or loan</button>' : ''}</div>
+    <div class="toolbar"><div><h1>Connections</h1><div class="sub">Brokerages, banks and card issuers. Linked institutions sync every few hours.</div></div><div class="spacer"></div>
+      ${d.enabled ? '<button class="btn primary" id="connect">+ Connect an institution</button>' : ''}</div>
     ${!d.enabled ? '<div class="banner">Plaid is not configured on this server (PLAID_CLIENT_ID, PLAID_SECRET, PLAID_TOKEN_KEY). Manual accounts still work.</div>' : ''}
     ${d.items.length ? `<div class="card scroll"><table><thead><tr><th>Institution</th><th>Status</th><th class="n">Accounts</th><th>Last synced</th><th></th></tr></thead><tbody>
       ${d.items.map(i => `<tr><td>${esc(i.institution_name || 'Institution')}</td>
@@ -765,7 +765,6 @@ async function viewConnections(main) {
           <button class="btn danger" data-remove="${i.id}">Disconnect</button></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">No institutions linked yet.</div>'}`;
   const c = $('#connect'); if (c) c.onclick = () => openPlaid();
-  const cc = $('#connect-card'); if (cc) cc.onclick = () => openPlaid(null, null, 'liabilities');
   main.querySelectorAll('[data-sync]').forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = 'Syncing…';
     try { const r = await api(`/api/plaid/items/${b.dataset.sync}/sync`, {method: 'POST'}); toast(`Synced ${r.accounts} accounts, ${r.holdings} holdings`); } catch (e) { toast(e.message); }
@@ -786,10 +785,10 @@ function loadPlaid() {
     document.head.appendChild(s);
   });
 }
-async function openPlaid(itemId = null, resume = null, kind = 'investments') {
+async function openPlaid(itemId = null, resume = null) {
   try {
     await loadPlaid();
-    const token = resume?.token || (await api('/api/plaid/link-token', {method: 'POST', body: {item_id: itemId, kind}})).link_token;
+    const token = resume?.token || (await api('/api/plaid/link-token', {method: 'POST', body: {item_id: itemId}})).link_token;
     try { localStorage.setItem(PLAID_KEY, JSON.stringify({token, itemId})); } catch (_) {}
     const handler = Plaid.create({
       token, receivedRedirectUri: resume ? location.href : undefined,
