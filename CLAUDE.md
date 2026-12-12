@@ -79,5 +79,9 @@ PORTFOLIO_TEST_DATABASE_URL=postgresql://localhost/portfolio_test python -m unit
   for anything else, read-only. The token is accepted nowhere else and a session
   is not accepted there. Keep its `data` shape in step with weekly-review's
   `docs/weekly-summary-contract.md`.
+- `GET /api/home-values` and `POST /api/home-values/{id}` let the monthly
+  home-value routine record today's value for a manual real-estate asset. They
+  take the weekly-summary token, are a 404 unless `HOME_VALUES_WRITE=true`, and
+  refuse a move of more than 20%. Nothing else may be made writable by that token.
 - A merge to `main` releases. Put `[skip ci]` in the squash subject for
   changes that must not release.

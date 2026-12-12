@@ -59,6 +59,11 @@ SCHEDULER_SECONDS = 600
 WEEKLY_SUMMARY_TOKEN_SHA256 = os.getenv('WEEKLY_SUMMARY_TOKEN_SHA256', '').strip().lower()
 WEEKLY_SUMMARY_EMAIL = os.getenv('WEEKLY_SUMMARY_EMAIL', '').strip().lower()
 # A manual account with no recorded value for this long is flagged as stale.
+# Lets the weekly-summary token also record home values (the monthly home-value
+# routine). Off unless set to true: the token is otherwise read-only.
+HOME_VALUES_WRITE = os.getenv('HOME_VALUES_WRITE', 'false').lower() in ('true', '1', 'yes')
+# A new home value further than this from the last one is refused as a likely mistake.
+HOME_VALUE_MAX_MOVE = 0.20
 STALE_MANUAL_DAYS = 35
 STALE_LINKED_DAYS = 3
 
@@ -939,6 +944,76 @@ def weekly_summary(request: Request, week: str = ''):
     return {'version': 1, 'app': 'portfolio',
             'week': {'start': monday.isoformat(), 'end': (monday + timedelta(days=6)).isoformat()},
             'generatedAt': datetime.now(timezone.utc).isoformat(), 'data': data}
+
+
+# ── Home values (monthly routine) ────────────────────────────────────────────────
+def _home_address(account):
+    """The address to look a home up by: an `Address:` line in the account's
+    notes, or else its name."""
+    for line in (account['notes'] or '').splitlines():
+        m = re.match(r'\s*address\s*:\s*(.+)', line, re.I)
+        if m:
+            return m.group(1).strip()
+    return account['name']
+
+
+def _homes(cur, user_id):
+    """Open manual real-estate assets whose value is recorded directly."""
+    return [a for a in load_accounts(cur, user_id, include_excluded=True)
+            if a['source'] == 'manual' and a['kind'] == 'asset' and a['category'] == 'Real estate'
+            and not a['closed_on'] and not a['holdings_count']]
+
+
+def _home_values_user(request, cur):
+    """The summary token's user, when home values are turned on; else None."""
+    if not HOME_VALUES_WRITE or not _summary_token_ok(request):
+        return None
+    cur.execute('SELECT id FROM users WHERE lower(email) = %s', (WEEKLY_SUMMARY_EMAIL,))
+    return cur.fetchone()
+
+
+@app.get('/api/home-values')
+def home_values(request: Request):
+    """The homes the monthly routine may revalue, with the address to look each
+    up by. Same token and 404 rules as the weekly summary, and off unless
+    HOME_VALUES_WRITE is set."""
+    with cursor() as cur:
+        user = _home_values_user(request, cur)
+        if not user:
+            return JSONResponse({'error': 'not found'}, status_code=404)
+        homes = [{'id': a['id'], 'name': a['name'], 'address': _home_address(a),
+                  'value': num(a['current_value']), 'lastValued': a['value_day'].isoformat() if a['value_day'] else None}
+                 for a in _homes(cur, user['id'])]
+    return {'asOf': today().isoformat(), 'maxMovePct': round(HOME_VALUE_MAX_MOVE * 100), 'homes': homes}
+
+
+class HomeValueBody(BaseModel):
+    value: float = Field(gt=0, lt=1e9)
+
+
+@app.post('/api/home-values/{account_id}')
+def home_value_set(account_id: int, body: HomeValueBody, request: Request):
+    """Record today's value for one home. This is the only thing the summary
+    token can change: a manual real-estate asset, today, within a set distance
+    of its last value. Anything further off is refused for the owner to enter."""
+    with cursor() as cur:
+        user = _home_values_user(request, cur)
+        if not user:
+            return JSONResponse({'error': 'not found'}, status_code=404)
+        home = next((a for a in _homes(cur, user['id']) if a['id'] == account_id), None)
+        if not home:
+            return JSONResponse({'error': 'not a home this route can revalue'}, status_code=404)
+        last = num(home['current_value'])
+        value = round(body.value, 2)
+        if not last or last <= 0:
+            return JSONResponse({'error': 'the home has no value yet; enter the first one in the app'}, status_code=422)
+        move = abs(value - last) / last
+        if move > HOME_VALUE_MAX_MOVE:
+            return JSONResponse({'error': f'{value:.0f} is {move * 100:.0f}% from the last value {last:.0f}; '
+                                          f'more than {HOME_VALUE_MAX_MOVE * 100:.0f}% must be entered in the app'},
+                                status_code=422)
+        set_value(cur, account_id, today(), value, 'manual')
+    return {'id': account_id, 'day': today().isoformat(), 'value': value, 'previous': last}
 
 
 # ── Accounts ─────────────────────────────────────────────────────────────────────
