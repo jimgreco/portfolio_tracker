@@ -38,6 +38,11 @@ deploy/             provision.sql and RUNBOOK.md for the host
 - Manual holdings with a ticker follow the latest close of a linked security
   with the same ticker.
 - Disconnecting an institution keeps its accounts, closed as of yesterday.
+- Plaid connections come in two kinds (`LINK_PRODUCTS`): investments, and
+  liabilities for credit cards and loans. Link shows only institutions and
+  accounts that support every product asked for. Sync checks `/item/get` and
+  never calls `/investments/*` on an item without investments (Plaid would try
+  to add and bill the product).
 
 ## Running locally
 
