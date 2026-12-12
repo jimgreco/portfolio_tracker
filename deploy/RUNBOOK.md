@@ -146,7 +146,38 @@ Recreate the `portfolio` service after adding it. This is the one write the
 summary token can make; without the variable the token stays read-only. To stop
 the routine's writes, remove the variable and recreate the service.
 
-## 8. Watch values (optional)
+## 8. Wine cellar from CellarTracker (optional)
+
+A manual asset account can take its value from CellarTracker once a day: the
+sum of CellarTracker's valuations for the bottles in the cellar, from the
+account's CSV export (`xlquery.asp`, `Table=Inventory`). A bottle without a
+valuation counts at its purchase price. History before the link is kept.
+
+1. Add the CellarTracker sign-in to `~/deploy/portfolio.env`. It is the same
+   one weekly-review uses, so copy it from `weekly-review.env` without
+   printing it, then recreate only the `portfolio` service:
+
+   ```bash
+   cd ~/deploy && umask 077
+   grep -E '^CELLARTRACKER_(USER|PASSWORD)=' weekly-review.env >> portfolio.env
+   grep -c '^CELLARTRACKER_' portfolio.env   # 2
+   ```
+
+   Optionally add `CELLARTRACKER_EMAIL=<the Google email you sign in with>`
+   so only your accounts can be linked.
+2. In the app, open the wine cellar account and press **Value from
+   CellarTracker**. It downloads today's value straight away and adds a
+   `Value: CellarTracker` line to the account's notes; remove that line to
+   stop. **Sync from CellarTracker** downloads again (at most every 5 minutes).
+3. A failed download leaves the last value in place and shows the reason on
+   the account page (`unexpected export (check the CellarTracker login)` means
+   the handle or password is wrong); `docker logs portfolio` has a
+   `[cellartracker]` line for each attempt. Failures are retried after 6 hours.
+   An export that lists no bottles is not recorded over a cellar that had value.
+
+After changing the CellarTracker password, update it in both env files.
+
+## 9. Watch values (optional)
 
 A monthly Claude routine (weekly-review `routine/WATCH_VALUES.md`) looks up each
 watch's current secondary-market price and records it here.
