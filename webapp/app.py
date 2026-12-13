@@ -1272,7 +1272,53 @@ def watch_values(request: Request):
                     'quantity': num(w['quantity']), 'price': num(w['close_price']),
                     'lastValued': w['close_price_as_of'].isoformat() if w['close_price_as_of'] else None}
                    for w in _watches(cur, user['id'])]
-    return {'asOf': today().isoformat(), 'maxMovePct': round(WATCH_VALUE_MAX_MOVE * 100), 'watches': watches}
+        accounts = [{'id': a['id'], 'name': a['name'], 'notes': (a['notes'] or '')[:1000],
+                     'value': num(a['current_value']),
+                     'lastValued': a['value_day'].isoformat() if a['value_day'] else None}
+                    for a in _watch_accounts(cur, user['id'])]
+    return {'asOf': today().isoformat(), 'maxMovePct': round(WATCH_VALUE_MAX_MOVE * 100), 'watches': watches,
+            'accounts': accounts}
+
+
+@app.post('/api/watch-values/accounts/{account_id}')
+def watch_account_value_set(account_id: int, body: HomeValueBody, request: Request):
+    """Record today's value for a watch kept as its own account. Same rules
+    as a watch holding: today only, and within a set distance of the last value."""
+    with cursor() as cur:
+        user = _watch_values_user(request, cur)
+        if not user:
+            return JSONResponse({'error': 'not found'}, status_code=404)
+        acct = next((a for a in _watch_accounts(cur, user['id']) if a['id'] == account_id), None)
+        if not acct:
+            return JSONResponse({'error': 'not a watch this route can revalue'}, status_code=404)
+        last = num(acct['current_value'])
+        value = round(body.value, 2)
+        if not last or last <= 0:
+            return JSONResponse({'error': 'the watch has no value yet; enter the first one in the app'}, status_code=422)
+        move = abs(value - last) / last
+        if move > WATCH_VALUE_MAX_MOVE:
+            return JSONResponse({'error': f'{value:.0f} is {move * 100:.0f}% from the last value {last:.0f}; '
+                                          f'more than {WATCH_VALUE_MAX_MOVE * 100:.0f}% must be entered in the app'},
+                                status_code=422)
+        set_value(cur, account_id, today(), value, 'manual')
+    return {'id': account_id, 'day': today().isoformat(), 'value': value, 'previous': last}
+
+
+WATCH_BRANDS = re.compile(
+    r'\b(rolex|cartier|omega|tudor|patek|audemars|vacheron|jaeger|lange|breitling|panerai|iwc|tag heuer|'
+    r'heuer|grand seiko|seiko|hublot|longines|zenith|blancpain|breguet|chopard|bulgari|bvlgari|tissot|'
+    r'oris|hermes|herm\u00e8s|piaget|richard mille|ulysse nardin|girard|glash\u00fctte|nomos|bell & ross)\b', re.I)
+NOT_WATCH_CATEGORIES = {'Real estate', 'Vehicles', 'Cash', 'Loans', 'Credit cards', 'Retirement', 'Taxable',
+                        'Education & health', 'Crypto'}
+
+
+def _watch_accounts(cur, user_id):
+    """Open manual assets valued directly whose name or notes name a watch
+    brand: a watch kept as its own account, described in its notes."""
+    return [a for a in load_accounts(cur, user_id, include_excluded=True)
+            if a['source'] == 'manual' and a['kind'] == 'asset' and not a['closed_on']
+            and not a['holdings_count'] and not is_tracked(a) and a['category'] not in NOT_WATCH_CATEGORIES
+            and WATCH_BRANDS.search(f"{a['name']}\n{a['notes'] or ''}")]
 
 
 class WatchValueBody(BaseModel):
