@@ -17,6 +17,9 @@ import httpx
 
 EXPORT_URL = 'https://www.cellartracker.com/xlquery.asp'
 TIMEOUT = 30
+# CellarTracker sends a User-Agent containing "portfolio" to its mobile site
+# (302 to /m), so this one must not say it.
+USER_AGENT = 'networth/1 (personal net worth)'
 # A manual account whose notes have this line takes its value from CellarTracker.
 LINK_LINE = 'Value: CellarTracker'
 _LINK_RE = re.compile(r'^\s*value\s*:\s*cellartracker\s*$', re.I | re.M)
@@ -102,7 +105,7 @@ def fetch_inventory(http=None) -> dict:
         raise CellarTrackerError('CellarTracker is not configured')
     params = {'User': creds[0], 'Password': creds[1], 'Format': 'csv', 'Table': 'Inventory'}
     client = http or httpx.Client(timeout=TIMEOUT, follow_redirects=False,
-                                  headers={'User-Agent': 'portfolio/1 (personal net worth)'})
+                                  headers={'User-Agent': USER_AGENT})
     try:
         r = client.get(EXPORT_URL, params=params)
     except httpx.TimeoutException:
@@ -112,6 +115,9 @@ def fetch_inventory(http=None) -> dict:
     finally:
         if http is None:
             client.close()
+    if r.is_redirect:
+        where = (r.headers.get('location') or '').split('?')[0]
+        raise CellarTrackerError(f'CellarTracker: redirected to {where[:80] or "another page"} instead of the export')
     if r.status_code != 200:
         raise CellarTrackerError(f'CellarTracker: HTTP {r.status_code}')
     return cellar_value(decode(r.content))

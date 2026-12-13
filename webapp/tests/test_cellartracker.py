@@ -62,6 +62,7 @@ class Fetch(unittest.TestCase):
             return httpx.Response(200, content=(HEADER + '1,,C,,750ml,USD,1,55,40,40,1,2015,W\r\n').encode())
         self.assertEqual(cellartracker.fetch_inventory(self.client(handler)), {'bottles': 1, 'value': 55, 'unvalued': 0})
         params = dict(seen[0].params)
+        self.assertNotIn('portfolio', cellartracker.USER_AGENT.lower())
         self.assertEqual((params['Table'], params['Format'], params['User']), ('Inventory', 'csv', 'me'))
 
     def test_errors_never_carry_the_password(self):
@@ -71,6 +72,12 @@ class Fetch(unittest.TestCase):
                 cellartracker.fetch_inventory(self.client(handler))
             self.assertNotIn('s3cret-pw', str(caught.exception))
             self.assertIsNone(caught.exception.__cause__)
+
+    def test_a_redirect_names_where_it_went_without_the_query(self):
+        handler = lambda r: httpx.Response(302, headers={'Location': '/m?RedirectFrom=xlquery.asp%3FPassword%3Ds3cret-pw'})
+        with self.assertRaisesRegex(CellarTrackerError, 'redirected to /m instead of the export') as caught:
+            cellartracker.fetch_inventory(self.client(handler))
+        self.assertNotIn('s3cret', str(caught.exception))
 
     def test_off_without_credentials(self):
         os.environ['CELLARTRACKER_PASSWORD'] = ''
