@@ -34,9 +34,13 @@ deploy/             provision.sql and RUNBOOK.md for the host
   snapshot was sold (0); positions are never carried forward one by one.
 - Asset class history splits each account's value by its latest snapshot mix.
 - `investment_transactions.amount` uses Plaid's sign: positive = cash out.
-  Deposits and withdrawals (cash/transfer subtypes) feed "What moved it"; an
-  account's first value, and its drop when closed, count as "accounts added or
-  closed", not market movement.
+  Deposits and withdrawals (cash/transfer subtypes) feed "What moved it".
+- Every gain or change figure (dashboard chips, net worth points and range,
+  flows, accounts and assets pages, weekly summary) leaves out accounts added
+  or closed: an account added in the period counts from its value when added,
+  one closed counts to its value when closed (`history.account_moves`,
+  `real_change`). Positions bought or sold in a period do the same
+  (`snapshot_moves`). Net worth totals still include every open account.
 - Manual holdings with a ticker follow the latest close of a linked security
   with the same ticker.
 - A manual holding may name a watch by `brand` and `reference` (both or

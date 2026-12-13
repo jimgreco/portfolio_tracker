@@ -825,14 +825,28 @@ def net_worth_daily(cur, user_id, group='total'):
     return days, history.grouped_daily(ents, obs, days, keys[group])
 
 
-def class_series(cur, accounts, obs, days):
+def class_series(cur, accounts, obs, days, moves=None):
     """Assets by asset class per day: each account's value split by the class mix
-    of its latest holdings snapshot (or its own class when it has none)."""
+    of its latest holdings snapshot (or its own class when it has none).
+
+    With moves ({account_id: {day: value}}, from account_moves), returns
+    (series, {class: {day: value}}): each account's appearance split by its mix
+    that day, and its closure by its mix the day before."""
     assets = [a for a in accounts if a['kind'] == 'asset']
     snaps = load_snapshots(cur, [a['id'] for a in assets])
     out = defaultdict(lambda: [0.0] * len(days))
+    class_moves = defaultdict(lambda: defaultdict(float))
+    index = {d: i for i, d in enumerate(days)}
     for a in assets:
         values = history.carry_forward(obs.get(a['id'], []), days, a['closed_on'])
+        mine = (moves or {}).get(a['id'], {})
+        # Day index whose split prices each move: the day itself when it adds
+        # value, the day before when it takes value away (closed: 0 that day).
+        want = {}
+        for d, v in mine.items():
+            i = index.get(d if v >= 0 else d - timedelta(days=1))
+            if i is not None:
+                want.setdefault(i, []).append((d, v))
         snap_days = sorted(snaps.get(a['id'], {}))
         j, mix = 0, None
         for i, d in enumerate(days):
@@ -843,21 +857,42 @@ def class_series(cur, accounts, obs, days):
             if not v:
                 continue
             total = sum(mix.values()) if mix else 0
-            if total > 0:
-                for cls, cv in mix.items():
-                    out[cls][i] += v * cv / total
-            else:
-                out[account_class(a)][i] += v
-    return {k: [round(x, 2) for x in vals] for k, vals in out.items()}
+            split = {cls: cv / total for cls, cv in mix.items()} if total > 0 else {account_class(a): 1.0}
+            for cls, share in split.items():
+                out[cls][i] += v * share
+            for d, mv in want.get(i, []):
+                for cls, share in split.items():
+                    class_moves[cls][d] += mv * share
+    series = {k: [round(x, 2) for x in vals] for k, vals in out.items()}
+    return series if moves is None else (series, class_moves)
 
 
-def change_since(days, totals, start):
-    """Change in totals from the closing value on/before `start` to the latest."""
+def account_moves(accounts, obs):
+    """{account_id: {day: value}}: each account's first value on the day it
+    appears, and minus its last value on the day after it closes. Unsigned."""
+    t = today()
+    return {a['id']: history.account_moves(obs.get(a['id'], []), a['closed_on'], t) for a in accounts}
+
+
+def grouped_moves(accounts, moves, key=lambda a: 'all'):
+    """Signed moves (liabilities negative) summed per group: {group: {day: value}}."""
+    out = defaultdict(lambda: defaultdict(float))
+    for a in accounts:
+        sign = -1 if a['kind'] == 'liability' else 1
+        for d, v in moves.get(a['id'], {}).items():
+            out[key(a)][d] += sign * v
+    return out
+
+
+def change_since(days, totals, start, moves=None):
+    """Change in totals from the closing value on/before `start` to the latest,
+    apart from accounts added or closed since then (moves: {day: value})."""
     if not days:
         return None
     idx = max((i for i, d in enumerate(days) if d <= start), default=0)
-    base, now = totals[idx], totals[-1]
-    return {'change': round(now - base, 2), 'pct': None if not base else round((now - base) / abs(base) * 100, 2),
+    base = totals[idx]
+    change = history.real_change(totals, moves or {}, days, idx, len(days) - 1)
+    return {'change': change, 'pct': None if not base else round(change / abs(base) * 100, 2),
             'since': days[idx].isoformat()}
 
 
@@ -867,6 +902,7 @@ def summary(user: dict = Depends(current_user)):
     with cursor() as cur:
         accounts = load_accounts(cur, user['id'])
         days, groups = net_worth_daily(cur, user['id'], 'kind')
+        moves = grouped_moves(accounts, account_moves(accounts, load_observations(cur, [a['id'] for a in accounts])))['all']
         totals = [a + b for a, b in zip(groups.get('Assets', [0.0] * len(days)),
                                        groups.get('Liabilities', [0.0] * len(days)))]
         cur.execute("""
@@ -904,7 +940,7 @@ def summary(user: dict = Depends(current_user)):
         'net_worth': round(totals[-1], 2) if totals else 0,
         'assets': round(assets, 2), 'liabilities': round(liabilities, 2),
         'invested': round(sum(p['value'] or 0 for p in positions), 2),
-        'changes': {k: change_since(days, totals, s) for k, s in {
+        'changes': {k: change_since(days, totals, s, moves) for k, s in {
             '1D': t - timedelta(days=1), '1W': t - timedelta(days=7), '1M': t - timedelta(days=30),
             'YTD': date(t.year - 1, 12, 31), '1Y': t - timedelta(days=365)}.items()},
         'unrealized': {'cost_basis': round(cost, 2), 'gain': round(gain, 2),
@@ -936,6 +972,8 @@ def networth(granularity: str = Query('daily', pattern='^(daily|weekly|monthly|a
             cur.execute('SELECT id, name, institution FROM accounts WHERE user_id = %s', (user['id'],))
             names = {r['id']: r['name'] for r in cur.fetchall()}
         _, totals_g = net_worth_daily(cur, user['id'], 'total') if group != 'total' else (days, groups)
+        accounts = load_accounts(cur, user['id'])
+        moves = grouped_moves(accounts, account_moves(accounts, load_observations(cur, [a['id'] for a in accounts])))['all']
     totals = totals_g.get('Net worth', [0.0] * len(days))
     if not days:
         return {'points': [], 'series': [], 'flows': []}
@@ -944,12 +982,21 @@ def networth(granularity: str = Query('daily', pattern='^(daily|weekly|monthly|a
     lo = max(0, next(i for i, d in enumerate(days) if d >= start) - 1)
     idx = history.resample_index(days, granularity)
     picks = [i for i in idx if i >= lo]
-    vals = [totals[i] for i in picks]
-    changes = history.with_changes(vals)
-    points = [{'day': days[i].isoformat(), 'period': history.period_key(days[i], granularity), 'value': round(totals[i], 2),
-               'change': c, 'pct': p} for i, (c, p) in zip(picks, changes)]
+    # Each point's change since the one before, apart from accounts added or closed.
+    points = []
+    for n, i in enumerate(picks):
+        c = p = None
+        if n:
+            prev = totals[picks[n - 1]]
+            c = history.real_change(totals, moves, days, picks[n - 1], i)
+            p = None if not prev else round(c / abs(prev) * 100, 2)
+        points.append({'day': days[i].isoformat(), 'period': history.period_key(days[i], granularity),
+                       'value': round(totals[i], 2), 'change': c, 'pct': p})
     if granularity == 'daily' and len(points) > 1 and days[picks[0]] < start:
         points = points[1:]
+    first_idx = picks[len(picks) - len(points)]
+    range_change = history.real_change(totals, moves, days, first_idx, picks[-1])
+    base = totals[first_idx]
     series = []
     if group != 'total':
         for key, vals_g in sorted(groups.items(), key=lambda kv: -abs(kv[1][-1])):
@@ -957,7 +1004,9 @@ def networth(granularity: str = Query('daily', pattern='^(daily|weekly|monthly|a
                 continue
             series.append({'key': key, 'name': names.get(key, key) if group == 'account' else key,
                            'values': [round(vals_g[i], 2) for i in picks[-len(points):]]})
-    return {'granularity': granularity, 'range': range, 'group': group, 'points': points, 'series': series}
+    return {'granularity': granularity, 'range': range, 'group': group, 'points': points, 'series': series,
+            'change': {'change': range_change, 'pct': None if not base else round(range_change / abs(base) * 100, 2),
+                       'since': days[first_idx].isoformat()}}
 
 
 def flow_maps(accounts, obs, txns, days):
@@ -970,19 +1019,8 @@ def flow_maps(accounts, obs, txns, days):
         if any(w in sub for w in ('dividend', 'interest', 'capital gain')):
             income[t['day']] += -float(t['amount'])
     # An account's first value (and its value going to 0 when closed) moves net
-    # worth without being a gain: report it apart from market movement.
-    opened = defaultdict(float)
-    for a in accounts:
-        o = obs.get(a['id'])
-        if not o:
-            continue
-        sign = -1 if a['kind'] == 'liability' else 1
-        if o[0][0] > days[0]:
-            opened[o[0][0]] += sign * o[0][1]
-        if a['closed_on'] and a['closed_on'] < days[-1]:
-            last = [v for d, v in o if d <= a['closed_on']]
-            if last:
-                opened[a['closed_on'] + timedelta(days=1)] -= sign * last[-1]
+    # worth without being a gain: report it apart from the change.
+    opened = grouped_moves(accounts, account_moves(accounts, obs))['all']
     return deposits, income, opened
 
 
@@ -1047,22 +1085,31 @@ def weekly_summary_data(cur, user_id, monday):
     kinds = history.grouped_daily(ents, obs, days, lambda e: 'liabilities' if e['sign'] < 0 else 'assets')
     by_account = history.grouped_daily(ents, obs, days, lambda e: e['account']['id'])
     by_category = history.grouped_daily(ents, obs, days, lambda e: e['account']['category'])
-    classes = class_series(cur, accounts, obs, days)
+    moves = account_moves(accounts, obs)
+    account_mv = grouped_moves(accounts, moves, lambda a: a['id'])
+    category_mv = grouped_moves(accounts, moves, lambda a: a['category'])
+    classes, class_mv = class_series(cur, accounts, obs, days, moves)
 
     def at(series, day):
         # Before the first observation the opening value stands in, as in /api/flows.
         return series[min(max((day - first).days, 0), len(series) - 1)]
 
+    def real(series, mv, base, close):
+        """Change from the close of `base` to the close of `close`, apart from
+        accounts added or closed in between."""
+        return round(at(series, close) - at(series, base) - history.moves_in(mv, max(base, first), close), 2)
+
     def period(base, close):
         """Change from the close of `base` to the close of `close`, split by cause."""
         lo, hi = max(base + timedelta(days=1), first + timedelta(days=1)), close
         span = history.days_between(lo, hi) if lo <= hi else []
-        change = round(at(totals, close) - at(totals, base), 2)
         dep = round(sum(deposits.get(d, 0.0) for d in span), 2)
         added = round(sum(opened.get(d, 0.0) for d in span), 2)
+        moved = round(at(totals, close) - at(totals, base), 2)
+        change = round(moved - added, 2)
         return {'since': max(base, first).isoformat(), 'netWorth': round(at(totals, close), 2),
-                'change': change, 'changePct': _pct(change, at(totals, base)),
-                'deposits': dep, 'accountsAddedOrClosed': added, 'market': round(change - dep - added, 2),
+                'change': change, 'changePct': _pct(change, at(totals, base)), 'netWorthChange': moved,
+                'deposits': dep, 'accountsAddedOrClosed': added, 'market': round(change - dep, 2),
                 'income': round(sum(income.get(d, 0.0) for d in span), 2)}
 
     base = monday - timedelta(days=1)
@@ -1070,9 +1117,9 @@ def weekly_summary_data(cur, user_id, monday):
     current.update({
         'assets': round(at(kinds.get('assets', [0.0]), end), 2),
         'liabilities': round(-at(kinds.get('liabilities', [0.0]), end), 2),
-        'byCategory': sorted(({'name': k, 'value': round(at(v, end), 2), 'change': round(at(v, end) - at(v, base), 2)}
+        'byCategory': sorted(({'name': k, 'value': round(at(v, end), 2), 'change': real(v, category_mv.get(k, {}), base, end)}
                               for k, v in by_category.items() if at(v, end) or at(v, base)), key=lambda r: -abs(r['value'])),
-        'byAssetClass': sorted(({'name': k, 'value': round(at(v, end), 2), 'change': round(at(v, end) - at(v, base), 2)}
+        'byAssetClass': sorted(({'name': k, 'value': round(at(v, end), 2), 'change': real(v, class_mv.get(k, {}), base, end)}
                                 for k, v in classes.items() if at(v, end) or at(v, base)), key=lambda r: -abs(r['value'])),
     })
     movers = []
@@ -1080,7 +1127,7 @@ def weekly_summary_data(cur, user_id, monday):
         series = by_account.get(a['id'])
         if not series:
             continue
-        change = round(at(series, end) - at(series, base), 2)
+        change = real(series, account_mv.get(a['id'], {}), base, end)
         if change:
             movers.append({'name': a['name'], 'institution': a['institution'], 'category': a['category'],
                            'source': a['source'], 'value': round(at(series, end), 2), 'change': change})
@@ -1317,14 +1364,18 @@ def accounts_list(user: dict = Depends(current_user)):
     t = today()
     days = history.days_between(t - timedelta(days=90), t)
     out = []
+    moves = account_moves(accounts, obs)
+    last = len(days) - 1
     for a in accounts:
         series = history.carry_forward(obs.get(a['id'], []), days, a['closed_on'])
+        mv = moves.get(a['id'], {})
         row = clean(a)
         b = basis.get(a['id'])
         row.update({
             'spark': [round(v, 2) for v in series],
-            'change_1d': round(series[-1] - series[-2], 2),
-            'change_1m': round(series[-1] - series[-31], 2),
+            # Since the start of the period, or since added when added during it.
+            'change_1d': history.real_change(series, mv, days, last - 1, last),
+            'change_1m': history.real_change(series, mv, days, last - 30, last),
             'gain': None if not b or b['cost'] is None else round(float(b['covered']) - float(b['cost']), 2),
         })
         out.append(row)
@@ -1681,20 +1732,25 @@ def assets(user: dict = Depends(current_user)):
         accounts = load_accounts(cur, user['id'])
         ids = [a['id'] for a in accounts if a['kind'] == 'asset']
         snaps = load_snapshots(cur, ids, by='security')
-    # 30-day change per security, from position snapshots.
+    # 30-day change per security, from position snapshots: since the start of the
+    # period, or since bought (or added) when that was during it; a position
+    # sold during it counts to its last value.
     t = today()
-    days = [t - timedelta(days=30), t - timedelta(days=1), t]
-    agg = defaultdict(lambda: [0.0, 0.0, 0.0])
+    days = history.days_between(t - timedelta(days=30), t)
+    last = len(days) - 1
+    agg = defaultdict(lambda: [0.0] * len(days))
+    mvs = defaultdict(dict)
     for aid, s in snaps.items():
         for key, vals in history.snapshot_series(s, days).items():
-            for i in range(3):
-                agg[key][i] += vals[i]
+            agg[key] = [x + y for x, y in zip(agg[key], vals)]
+        for key, m in history.snapshot_moves(s, days).items():
+            mvs[key] = history.merge_moves(mvs[key], m)
     total = sum(r['value'] or 0 for r in rows)
     for r in rows:
         v = agg.get(r['id'])
         r['weight'] = None if not total else round((r['value'] or 0) / total * 100, 2)
-        r['change_1d'] = None if not v else round(v[2] - v[1], 2)
-        r['change_1m'] = None if not v else round(v[2] - v[0], 2)
+        r['change_1d'] = None if not v else history.real_change(v, mvs[r['id']], days, last - 1, last)
+        r['change_1m'] = None if not v else history.real_change(v, mvs[r['id']], days, 0, last)
         if r['cost_basis'] is not None and not r['missing_basis']:
             r['gain'] = round(r['value'] - r['cost_basis'], 2)
         else:

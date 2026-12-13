@@ -381,12 +381,11 @@ async function viewNetWorth(main) {
   ]);
   const g = st.granularity, pts = nw.points;
   const labels = pts.map(p => g === 'daily' ? p.day : periodLabel(p.period, g));
-  const last = pts[pts.length - 1], first = pts[0];
-  const total = last && first ? last.value - first.value : null;
+  const last = pts[pts.length - 1];
   const series = foldSeries(nw.series);
   main.innerHTML = `
     <h1>Net worth</h1>
-    <div class="sub" style="margin-bottom:16px">${last ? `${fmtMoney(last.value)} · ${delta(total, first.value ? total / Math.abs(first.value) * 100 : null)} over this range` : 'No history yet'}</div>
+    <div class="sub" style="margin-bottom:16px">${last ? `${fmtMoney(last.value)} · ${delta(nw.change.change, nw.change.pct)} over this range` : 'No history yet'}</div>
     <div class="toolbar">
       ${seg('gran', [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['annual', 'Annual']], g)}
       ${seg('range', RANGES, st.range)}
@@ -405,7 +404,7 @@ async function viewNetWorth(main) {
         <div class="chart"><canvas id="c-nw-chg"></canvas></div></div>
       <div class="card"><div class="card-head"><h2>What moved it</h2><div class="spacer"></div>${seg('flows', [['weekly', 'W'], ['monthly', 'M'], ['annual', 'Y']], st.flows)}</div>
         <div class="chart"><canvas id="c-nw-flows"></canvas></div>
-        <div class="small muted" style="margin-top:8px">Deposits are contributions and transfers reported by linked accounts; market is the rest of the change, apart from accounts added or closed.</div></div>
+        <div class="small muted" style="margin-top:8px">Changes leave out accounts added or closed: an account added counts from its value when added, not as a gain. Deposits are contributions and transfers reported by linked accounts; market is the rest.</div></div>
     </div>
     <div class="card">
       <div class="card-head"><h2>Periods</h2><div class="spacer"></div>${g === 'daily' && pts.length > 120 ? '<span class="small muted">most recent 120 days</span>' : ''}</div>
