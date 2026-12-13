@@ -73,8 +73,43 @@ class Flows(unittest.TestCase):
         days = history.days_between(date(2026, 1, 30), date(2026, 2, 2))
         totals = [1000, 1000, 1600, 1700]   # +500 deposit and +100 market on 2/1, +100 on 2/2
         out = history.flows_by_period(days, totals, {date(2026, 2, 1): 500}, 'monthly', {date(2026, 2, 2): 60})
-        self.assertEqual(out[-1], {'period': '2026-02', 'start': 1000, 'end': 1700, 'change': 700,
+        # The $60 account added on 2/2 is not part of the change.
+        self.assertEqual(out[-1], {'period': '2026-02', 'start': 1000, 'end': 1700, 'change': 640,
                                    'deposits': 500, 'accounts': 60, 'market': 140})
+
+
+class RealChanges(unittest.TestCase):
+    def test_account_moves_on_first_value_and_after_closing(self):
+        obs = [(d(2), 100), (d(5), 120)]
+        self.assertEqual(history.account_moves(obs), {d(2): 100})
+        self.assertEqual(history.account_moves(obs, closed_at=d(6), through=d(9)), {d(2): 100, d(7): -120})
+        self.assertEqual(history.account_moves(obs, closed_at=d(6), through=d(6)), {d(2): 100})
+        self.assertEqual(history.account_moves([]), {})
+
+    def test_change_since_added_or_since_start(self):
+        days = history.days_between(d(0), d(4))
+        # An old account 1000 -> 1050, and one added on day 2 at 500 that ends at 520.
+        totals = [1000, 1010, 1520, 1530, 1570]
+        moves = {d(0): 1000, d(2): 500}
+        self.assertEqual(history.real_change(totals, moves, days, 0, 4), 70)
+        self.assertEqual(history.real_change(totals, moves, days, 2, 4), 50)   # added before the period: counts whole
+        self.assertEqual(history.real_change(totals, moves, days, 1, 2), 10)
+
+    def test_closed_account_counts_to_its_value_when_closed(self):
+        days = history.days_between(d(0), d(3))
+        series = history.carry_forward([(d(0), 100), (d(1), 90)], days, closed_at=d(2))
+        moves = history.account_moves([(d(0), 100), (d(1), 90)], d(2), d(3))
+        self.assertEqual(series, [100, 90, 90, 0])
+        self.assertEqual(history.real_change(series, moves, days, 0, 3), -10)
+
+    def test_snapshot_moves_for_bought_and_sold_positions(self):
+        days = history.days_between(d(0), d(3))
+        snaps = {d(-5): {'A': 10}, d(1): {'A': 11, 'B': 5}, d(3): {'B': 6}}
+        self.assertEqual(history.snapshot_moves(snaps, days), {'B': {d(1): 5}, 'A': {d(3): -11}})
+        series = history.snapshot_series(snaps, days)
+        mv = history.snapshot_moves(snaps, days)
+        self.assertEqual(history.real_change(series['A'], mv['A'], days, 0, 3), 1)   # 10 -> 11, then sold
+        self.assertEqual(history.real_change(series['B'], mv['B'], days, 0, 3), 1)   # bought at 5, now 6
 
 
 class Snapshots(unittest.TestCase):

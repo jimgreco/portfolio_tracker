@@ -105,12 +105,14 @@ def range_start(preset, today, earliest):
 
 
 def flows_by_period(days, totals, flows, granularity, opened=None):
-    """Split each period's change in value into net deposits, accounts added or
-    closed, and market movement (the rest).
+    """Each period's change in value, apart from accounts added or closed (their
+    value appearing or leaving is not a gain), split into net deposits and market
+    movement (the rest).
 
     totals: net worth per day (aligned with days); flows: {day: net deposit};
     opened: {day: value of accounts that appeared (or, negative, closed)}.
-    Returns [{period, start, end, change, deposits, accounts, market}].
+    Returns [{period, start, end, change, deposits, accounts, market}]:
+    end - start = change + accounts; change = deposits + market.
     """
     opened = opened or {}
     picks = resample_index(days, granularity)
@@ -122,10 +124,11 @@ def flows_by_period(days, totals, flows, granularity, opened=None):
         end_value = totals[idx]
         deposits = round(sum(flows.get(days[j], 0.0) for j in range(lo, idx + 1)), 2)
         added = round(sum(opened.get(days[j], 0.0) for j in range(lo, idx + 1)), 2)
-        change = round(end_value - start_value, 2)
+        # An account added or closed moves net worth without a gain or loss.
+        change = round(end_value - start_value - added, 2)
         out.append({'period': key, 'start': round(start_value, 2), 'end': round(end_value, 2),
                     'change': change, 'deposits': deposits, 'accounts': added,
-                    'market': round(change - deposits - added, 2)})
+                    'market': round(change - deposits, 2)})
         prev_idx = idx
     return out
 
@@ -189,4 +192,72 @@ def tracked_observations(observations, prices, ref_day, through):
     for d in days_between(base_day, max(base_day, through)):
         p = price_on(prices, d)
         out.append((d, round(float(base_value) * (p[1] if p else ref[1]) / ref[1], 2)))
+    return out
+
+
+# ── Real changes: an account (or position) appearing or leaving is not a gain ──
+# A gain over a period is, for each account that existed at the start, its value
+# at the end less its value at the start; for one added during the period, its
+# value at the end less its value when added; for one closed during it, its
+# value when closed less its value at the start. Equivalently: the change in the
+# total less the "moves" (an account's first value on the day it appears, and
+# minus its last value on the day after it closes) inside the period.
+
+def account_moves(observations, closed_at=None, through=None):
+    """{day: value} for one account: +first value on its first day; -last value on
+    the day after it closes (when that day is on or before `through`)."""
+    moves = {}
+    if not observations:
+        return moves
+    moves[observations[0][0]] = float(observations[0][1])
+    if closed_at and (through is None or closed_at < through):
+        last = [v for d, v in observations if d <= closed_at]
+        if last:
+            day = closed_at + timedelta(days=1)
+            moves[day] = moves.get(day, 0.0) - float(last[-1])
+    return moves
+
+
+def moves_in(moves, start, end):
+    """Sum of moves dated after `start`, up to and including `end`."""
+    return sum(v for d, v in moves.items() if start < d <= end)
+
+
+def real_change(series, moves, days, lo, hi):
+    """series[hi] - series[lo] less the moves between days[lo] (excluded) and days[hi]."""
+    return round(series[hi] - series[lo] - moves_in(moves, days[lo], days[hi]), 2)
+
+
+def merge_moves(*maps, sign=1):
+    out = {}
+    for m in maps:
+        for d, v in m.items():
+            out[d] = out.get(d, 0.0) + sign * v
+    return out
+
+
+def snapshot_moves(snapshots, days):
+    """Moves for positions in whole-position snapshots, over `days`: a position
+    appearing in a snapshot after days[0] moves by its value; one missing from a
+    later snapshot (sold) moves by minus its last value. {key: {day: value}}."""
+    snap_days = sorted(snapshots)
+    out = {}
+    j, current, held = 0, None, {}
+    for i, d in enumerate(days):
+        changed = False
+        while j < len(snap_days) and snap_days[j] <= d:
+            current = snapshots[snap_days[j]]
+            j += 1
+            changed = True
+        if not changed and i:
+            continue
+        now = {k: float(v) for k, v in (current or {}).items()}
+        if i:
+            for k, v in now.items():
+                if k not in held:
+                    out.setdefault(k, {})[d] = out.get(k, {}).get(d, 0.0) + v
+            for k, v in held.items():
+                if k not in now:
+                    out.setdefault(k, {})[d] = out.get(k, {}).get(d, 0.0) - v
+        held = now
     return out

@@ -310,7 +310,45 @@ class Api(unittest.TestCase):
         self.assertEqual(june['accounts'], 1700)
         self.assertEqual(june['deposits'], 1000)
         self.assertEqual(june['income'], 12.5)
-        self.assertEqual(june['market'], june['change'] - 2700)
+        self.assertEqual(june['market'], june['change'] - 1000)
+        self.assertEqual(june['end'] - june['start'], june['change'] + 1700)   # new accounts are not a gain
+
+    def test_adding_an_account_is_not_a_gain(self):
+        # Held all month: 1,000 on 5/1, 1,100 today. Added on 6/10 at 20,000, 19,500 today.
+        old = self.post('/api/accounts', {'name': 'Brokerage', 'category': 'Taxable', 'value': 1000, 'value_day': '2026-05-01'})['id']
+        self.post(f'/api/accounts/{old}/values', {'day': '2026-06-15', 'value': 1100})
+        car = self.post('/api/accounts', {'name': 'Car', 'category': 'Vehicles', 'value': 20000, 'value_day': '2026-06-10'})['id']
+        self.post(f'/api/accounts/{car}/values', {'day': '2026-06-15', 'value': 19500})
+        s = self.get('/api/summary')
+        self.assertEqual(s['net_worth'], 20600)                      # the total still includes it
+        self.assertEqual(s['changes']['1M']['change'], 100 - 500)    # 1,000 -> 1,100; 20,000 -> 19,500
+        self.assertEqual(s['changes']['1M']['pct'], -40.0)           # on the 1,000 held at the start
+        self.assertEqual(s['changes']['1W']['change'], 100 - 500)
+        nw = self.get('/api/networth?granularity=monthly&range=ALL')
+        self.assertEqual([p['change'] for p in nw['points']], [None, -400])
+        self.assertEqual(nw['change']['change'], -400)
+        daily = self.get('/api/networth?granularity=daily&range=1M')
+        self.assertEqual({p['day']: p['change'] for p in daily['points']}['2026-06-10'], 0)
+        accts = {a['name']: a for a in self.get('/api/accounts')['accounts']}
+        self.assertEqual((accts['Car']['change_1m'], accts['Car']['change_1d']), (-500, -500))
+        self.assertEqual(accts['Brokerage']['change_1m'], 100)
+
+    def test_a_holding_added_is_not_a_gain(self):
+        aid = self.post('/api/accounts', {'name': 'Watches', 'category': 'Collectibles'})['id']
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'Submariner', 'asset_class': 'Other', 'value': 12000})
+        a = self.get('/api/assets')['assets'][0]
+        self.assertEqual((a['value'], a['change_1d'], a['change_1m']), (12000, 0, 0))
+        self.assertEqual(self.get('/api/summary')['changes']['1M']['change'], 0)
+
+    def test_disconnecting_is_not_a_loss(self):
+        self.link()
+        item = self.get('/api/plaid/items')['items'][0]['id']
+        with app.cursor() as cur:   # the accounts existed a month ago, at today's values
+            cur.execute("UPDATE account_values SET day = %s", (TODAY - timedelta(days=40),))
+        self.post(f'/api/plaid/items/{item}', method='DELETE')     # closed as of yesterday
+        app.today = lambda: TODAY + timedelta(days=1)
+        s = self.get('/api/summary')
+        self.assertEqual((s['net_worth'], s['changes']['1M']['change']), (0, 0))
 
     def test_other_users_data_is_not_reachable(self):
         with app.cursor() as cur:
@@ -473,8 +511,10 @@ class Api(unittest.TestCase):
         self.link()  # IRA etc. appear on TODAY with $1,700 net: new accounts, not a gain
         self.summary_on()
         d = self.weekly('2026-06-15')['data']
-        self.assertEqual([d['current']['change'], d['current']['accountsAddedOrClosed']], [1700, 1700])
-        self.assertEqual(d['current']['market'], 0)
+        c = d['current']
+        self.assertEqual([c['change'], c['netWorthChange'], c['accountsAddedOrClosed'], c['market']], [0, 1700, 1700, 0])
+        self.assertEqual(c['movers'], [])
+        self.assertTrue(all(r['change'] == 0 for r in c['byCategory'] + c['byAssetClass']), c)
         self.assertEqual([d['quality']['manualAccounts'], d['quality']['staleLinked'], d['quality']['connectionProblems']], [1, [], []])
         self.assertIn('Cash', {r['name'] for r in d['current']['byAssetClass']})
         with app.cursor() as cur:
