@@ -15,6 +15,7 @@ if URL:
                        'PLAID_TOKEN_KEY': 'YrqvL6xM2b7qjK2kZr8o6Q5n0g3s9Vw1t4u7y0aB3cE=', 'PLAID_ENV': 'sandbox'})
     from fastapi.testclient import TestClient
     import app
+    import cellartracker
     import plaid_client
     from plaid_client import PlaidError
     import prices
@@ -507,6 +508,70 @@ class Api(unittest.TestCase):
         self.home('POST', f'/api/home-values/{house}', {'value': -5}, status=422)
         self.home('POST', '/api/home-values/99999', {'value': 5}, status=404)
         self.assertEqual(next(h for h in self.home('GET', '/api/home-values')['homes'] if h['id'] == house)['value'], 1050000)
+
+
+    # ── CellarTracker ───────────────────────────────────────────────────────
+    def cellar_on(self, result=None, error=None):
+        calls = []
+        def fetch():
+            calls.append(1)
+            if error:
+                raise cellartracker.CellarTrackerError(error)
+            return dict(result or {'bottles': 120, 'value': 48250.5, 'unvalued': 3})
+        for k, v in {'CELLARTRACKER_USER': 'me', 'CELLARTRACKER_PASSWORD': 'pw'}.items():
+            self.addCleanup(os.environ.pop, k, None)
+            os.environ[k] = v
+        orig = cellartracker.fetch_inventory
+        cellartracker.fetch_inventory = fetch
+        self.addCleanup(setattr, cellartracker, 'fetch_inventory', orig)
+        app._cellar.update(at=None, ok=None, error=None)
+        return calls
+
+    def test_cellar_link_records_todays_value_once_a_day(self):
+        calls = self.cellar_on()
+        wine = self.post('/api/accounts', {'name': 'Wine cellar', 'category': 'Other', 'value': 40000,
+                                           'value_day': '2026-01-01', 'notes': 'In the basement'})['id']
+        detail = self.get(f'/api/accounts/{wine}')
+        self.assertEqual(detail['cellartracker'], {'linkable': True, 'linked': False, 'status': None})
+        r = self.post(f'/api/accounts/{wine}/cellartracker', {'linked': True})
+        self.assertEqual((r['status']['ok'], r['status']['bottles']), (True, 120))
+        detail = self.get(f'/api/accounts/{wine}')
+        self.assertEqual(detail['account']['notes'], 'In the basement\nValue: CellarTracker')
+        self.assertTrue(detail['cellartracker']['linked'])
+        self.assertEqual(detail['values'][0], {'day': '2026-06-15', 'value': 48250.5, 'source': 'sync'})
+        self.assertEqual(detail['values'][1]['value'], 40000)
+        # Already valued today: the scheduler leaves CellarTracker alone.
+        app._cellar['at'] = None
+        self.assertIsNone(app.sync_cellars())
+        self.assertEqual(len(calls), 1)
+        # Unlinking removes the line and keeps the history.
+        self.post(f'/api/accounts/{wine}/cellartracker', {'linked': False})
+        detail = self.get(f'/api/accounts/{wine}')
+        self.assertEqual((detail['account']['notes'], len(detail['values'])), ('In the basement', 2))
+        self.post(f'/api/accounts/{wine}/cellartracker/sync', status=409)
+
+    def test_cellar_failure_keeps_the_value_and_reports_it(self):
+        self.cellar_on(error='unexpected export (check the CellarTracker login)')
+        wine = self.post('/api/accounts', {'name': 'Wine', 'value': 40000, 'value_day': '2026-06-01'})['id']
+        r = self.post(f'/api/accounts/{wine}/cellartracker', {'linked': True})
+        self.assertEqual((r['status']['ok'], r['status']['error']), (False, 'unexpected export (check the CellarTracker login)'))
+        self.assertEqual([v['value'] for v in self.get(f'/api/accounts/{wine}')['values']], [40000])
+        # An empty export over a valued cellar is refused too.
+        self.cellar_on(result={'bottles': 0, 'value': 0, 'unvalued': 0})
+        r = self.post(f'/api/accounts/{wine}/cellartracker/sync')
+        self.assertIn('no bottles', r['status']['error'])
+        self.assertEqual([v['value'] for v in self.get(f'/api/accounts/{wine}')['values']], [40000])
+
+    def test_cellar_link_is_refused_where_it_does_not_fit(self):
+        loan = self.post('/api/accounts', {'name': 'Loan', 'kind': 'liability', 'value': 100})['id']
+        self.post(f'/api/accounts/{loan}/cellartracker', {'linked': True}, status=409)  # off: no credentials
+        self.cellar_on()
+        self.assertFalse(self.get(f'/api/accounts/{loan}')['cellartracker']['linkable'])
+        self.post(f'/api/accounts/{loan}/cellartracker', {'linked': True}, status=409)
+        app.CELLARTRACKER_EMAIL = 'someone-else@example.com'
+        self.addCleanup(setattr, app, 'CELLARTRACKER_EMAIL', '')
+        wine = self.post('/api/accounts', {'name': 'Wine', 'value': 1})['id']
+        self.post(f'/api/accounts/{wine}/cellartracker', {'linked': True}, status=409)
 
 
 if __name__ == '__main__':

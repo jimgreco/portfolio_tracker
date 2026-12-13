@@ -527,9 +527,17 @@ function accountDialog(acct = null) {
   });
 }
 
+function cellarNote(st) {
+  const base = 'Value from CellarTracker, once a day.';
+  if (!st || st.ok == null) return `<div class="small muted" style="margin:-8px 0 12px">${base}</div>`;
+  if (!st.ok) return `<div class="small" style="margin:-8px 0 12px;color:var(--down)">${base} Last try failed: ${esc(st.error || 'unknown error')}</div>`;
+  const unv = st.unvalued ? ` (${st.unvalued} at purchase price)` : '';
+  return `<div class="small muted" style="margin:-8px 0 12px">${base} ${st.bottles.toLocaleString('en-US')} bottles${unv}, checked ${new Date(st.at).toLocaleString()}.</div>`;
+}
+
 async function viewAccount(main, id) {
   const d = await api(`/api/accounts/${id}`);
-  const a = d.account, manual = a.source === 'manual';
+  const a = d.account, manual = a.source === 'manual', ct = d.cellartracker || {};
   const h = d.history, sign = a.kind === 'liability' ? -1 : 1;
   const st = state.account;
   const i0 = sliceRange(h.days, st.range);
@@ -544,7 +552,8 @@ async function viewAccount(main, id) {
       <div class="sub">${esc(a.institution || 'Manual')} · ${esc(a.category)} · ${a.kind}${a.closed_on ? ` · closed ${fmtDate(a.closed_on)}` : ''}${!a.included ? ' · excluded from net worth' : ''}</div></div>
       <div class="spacer"></div>
       <button class="btn" id="edit-acct">Edit</button>
-      ${manual ? '<button class="btn" id="add-holding">+ Holding</button>' : ''}
+      ${manual && !ct.linked ? '<button class="btn" id="add-holding">+ Holding</button>' : ''}
+      ${ct.linked ? '<button class="btn" id="ct-sync">Sync from CellarTracker</button>' : ct.linkable ? '<button class="btn" id="ct-link">Value from CellarTracker</button>' : ''}
       <button class="btn" id="add-value">+ Value</button>
       ${manual || a.closed_on ? '<button class="btn danger" id="del-acct">Delete</button>' : ''}
     </div>
@@ -553,6 +562,7 @@ async function viewAccount(main, id) {
          <span class="${d.tracking.change_pct >= 0 ? 'up' : 'down'}">${fmtPct(d.tracking.change_pct)}</span> since then (close ${fmtMoney(d.tracking.price, 2)} on ${fmtDate(d.tracking.price_day)}).`
       : `Tracks <span class="tick">${esc(d.tracking.ticker)}</span>, but no close is available on or before ${fmtDate(d.tracking.ref_day)} yet, so the recorded value shows.`}
       <span class="small muted">Change the ticker or date with Edit.</span></div>` : ''}
+    ${ct.linked ? cellarNote(ct.status) : ''}
     <div class="grid g4" style="margin-bottom:16px">
       <div class="card tile"><div class="label">Value</div><div class="value">${fmtMoney(cur * sign)}</div></div>
       <div class="card tile"><div class="label">Change over range</div><div class="value">${vals.length ? delta((vals[vals.length - 1] - vals[0]) * sign, vals[0] ? (vals[vals.length - 1] - vals[0]) / Math.abs(vals[0]) * 100 : null) : '—'}</div></div>
@@ -590,7 +600,15 @@ async function viewAccount(main, id) {
     <div class="row"><label>Date<input type="date" name="day" required max="${ME.today}" value="${ME.today}"></label>
     <label>Value<input name="value" required inputmode="decimal"></label></div>`,
     f => api(`/api/accounts/${a.id}/values`, {method: 'POST', body: {day: f.day, value: numOrNull(f.value)}}));
-  if (manual) $('#add-holding').onclick = () => holdingDialog(a.id);
+  if (manual && !ct.linked) $('#add-holding').onclick = () => holdingDialog(a.id);
+  const ctLink = $('#ct-link'), ctSync = $('#ct-sync');
+  if (ctLink) ctLink.onclick = () => dialog(`<h2>Value from CellarTracker</h2><p class="small muted" style="margin:0">Each day this account takes the cellar's value from CellarTracker: the sum of its valuations for the bottles in the cellar (purchase price where it has none). Past values stay as they are. This adds a <b>Value: CellarTracker</b> line to the notes; remove the line to stop.</p>`,
+    async () => { const r = await api(`/api/accounts/${a.id}/cellartracker`, {method: 'POST', body: {linked: true}}); if (r.status?.error) toast(r.status.error); });
+  if (ctSync) ctSync.onclick = async () => {
+    ctSync.disabled = true;
+    try { const r = await api(`/api/accounts/${a.id}/cellartracker/sync`, {method: 'POST'}); if (r.status?.error) toast(r.status.error); route(); }
+    catch (e) { toast(e.message); ctSync.disabled = false; }
+  };
   const del = $('#del-acct');
   if (del) del.onclick = async () => {
     if (!confirm(`Delete ${a.name} and all of its history? This cannot be undone.`)) return;

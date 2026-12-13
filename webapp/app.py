@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 
+import cellartracker
 import history
 import plaid_client
 import prices
@@ -65,6 +66,11 @@ WEEKLY_SUMMARY_EMAIL = os.getenv('WEEKLY_SUMMARY_EMAIL', '').strip().lower()
 HOME_VALUES_WRITE = os.getenv('HOME_VALUES_WRITE', 'false').lower() in ('true', '1', 'yes')
 # A new home value further than this from the last one is refused as a likely mistake.
 HOME_VALUE_MAX_MOVE = 0.20
+# CellarTracker: an account linked to it takes the cellar's value once a day.
+# With CELLARTRACKER_EMAIL set, only that user's accounts can be linked.
+CELLARTRACKER_EMAIL = os.getenv('CELLARTRACKER_EMAIL', '').strip().lower()
+CELLAR_RETRY_SECONDS = 6 * 3600   # after a failed download
+CELLAR_MIN_SECONDS = 300          # between downloads, even when asked for one
 STALE_MANUAL_DAYS = 35
 STALE_LINKED_DAYS = 3
 # Index-tracking closes are refreshed this often; a tracked account whose latest
@@ -440,9 +446,76 @@ def sync_item(item_db_id):
     return {'ok': True, 'accounts': len(accounts), 'holdings': len(holdings), 'transactions': len(txns)}
 
 
+# ── CellarTracker ────────────────────────────────────────────────────────────────
+_cellar = {'at': None, 'ok': None, 'error': None, 'bottles': None, 'unvalued': None, 'value': None}
+_cellar_lock = threading.Lock()
+
+
+def _cellar_user_ok(email):
+    return not CELLARTRACKER_EMAIL or (email or '').lower() == CELLARTRACKER_EMAIL
+
+
+def _cellar_linkable(account, email):
+    return (cellartracker.enabled() and _cellar_user_ok(email) and account['source'] == 'manual'
+            and account['kind'] == 'asset' and not account['closed_on'])
+
+
+def _cellar_accounts(cur):
+    """Open manual asset accounts, without holdings, linked to CellarTracker."""
+    cur.execute("""SELECT a.id, a.notes, u.email,
+                          (SELECT value FROM account_values v WHERE v.account_id = a.id ORDER BY day DESC LIMIT 1) AS last_value,
+                          EXISTS (SELECT 1 FROM account_values v WHERE v.account_id = a.id AND v.day = %s
+                                  AND v.source = 'sync') AS synced_today
+                   FROM accounts a JOIN users u ON u.id = a.user_id
+                   WHERE a.source = 'manual' AND a.kind = 'asset' AND a.closed_on IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.account_id = a.id)""", (today(),))
+    return [dict(r) for r in cur.fetchall() if cellartracker.is_linked(r['notes']) and _cellar_user_ok(r['email'])]
+
+
+def sync_cellars(force=False):
+    """Record today's cellar value on every linked account: once a day, or now
+    when forced. Returns the result, or None when nothing was downloaded."""
+    if not cellartracker.enabled():
+        return None
+    with _cellar_lock:
+        now = time.time()
+        if _cellar['at'] and now - _cellar['at'] < (CELLAR_MIN_SECONDS if force or _cellar['ok'] else CELLAR_RETRY_SECONDS):
+            return None
+        with cursor() as cur:
+            linked = _cellar_accounts(cur)
+        if not linked or (not force and all(a['synced_today'] for a in linked)):
+            return None
+        _cellar['at'] = now
+        try:
+            result = cellartracker.fetch_inventory()
+            # A cellar that empties overnight is more likely a bad export than a party.
+            if not result['bottles'] and any(a['last_value'] and a['last_value'] > 0 for a in linked):
+                raise cellartracker.CellarTrackerError('CellarTracker: the export listed no bottles; value left as it was')
+        except cellartracker.CellarTrackerError as exc:
+            _cellar.update(ok=False, error=str(exc))
+            print(f'[cellartracker] {exc}')
+            return None
+        with cursor() as cur:
+            for a in linked:
+                set_value(cur, a['id'], today(), result['value'], 'sync')
+        _cellar.update(ok=True, error=None, **result)
+        print(f'[cellartracker] {result["bottles"]} bottles valued for {len(linked)} account(s)')
+        return result
+
+
+def cellar_status():
+    at = _cellar['at']
+    return {**{k: v for k, v in _cellar.items() if k != 'at'},
+            'at': datetime.fromtimestamp(at, timezone.utc).isoformat() if at else None}
+
+
 def _scheduler():
     time.sleep(20)
     while True:
+        try:
+            sync_cellars()
+        except Exception as exc:  # never let the loop die; never log secrets
+            print(f'[cellartracker] scheduler error: {type(exc).__name__}')
         try:
             with cursor() as cur:
                 cur.execute("""UPDATE plaid_items SET last_attempt_at = NOW()
@@ -1209,7 +1282,11 @@ def account_detail(account_id: int, user: dict = Depends(current_user)):
             tot = sum(mix.values())
             for k, v in mix.items():
                 class_hist[k][i] = round(series[i] * v / tot, 2)
-    return {'account': clean(a), 'tracking': tracking, 'holdings': holdings, 'transactions': txns,
+    linked = cellartracker.is_linked(a['notes']) and not holdings
+    cellar = {'linkable': _cellar_linkable(a, user['email']) and not holdings, 'linked': linked,
+              'status': cellar_status() if linked else None}
+    return {'account': clean(a), 'holdings': holdings, 'transactions': txns, 'cellartracker': cellar,
+            'tracking': tracking,
             'history': {'days': [d.isoformat() for d in days], 'values': [round(v, 2) for v in series],
                         'by_class': dict(class_hist)},
             'values': [clean(r) for r in reversed(values)][:400]}
@@ -1326,6 +1403,39 @@ def account_delete(account_id: int, user: dict = Depends(current_user)):
                        AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.security_id = s.id)
                        AND NOT EXISTS (SELECT 1 FROM holding_values hv WHERE hv.security_id = s.id)""", (user['id'],))
     return {'ok': True}
+
+
+class CellarLinkBody(BaseModel):
+    linked: bool
+
+
+@app.post('/api/accounts/{account_id}/cellartracker')
+def cellar_link(account_id: int, body: CellarLinkBody, user: dict = Depends(current_user)):
+    """Link a manual asset account to CellarTracker (or unlink it): a line in
+    its notes. Linking downloads today's value straight away."""
+    with cursor() as cur:
+        a = _own_account(cur, user['id'], account_id)
+        if body.linked:
+            if not _cellar_linkable(a, user['email']):
+                raise HTTPException(409, 'This account cannot take its value from CellarTracker')
+            cur.execute('SELECT 1 FROM holdings WHERE account_id = %s LIMIT 1', (account_id,))
+            if cur.fetchone():
+                raise HTTPException(409, 'Remove the holdings first: a linked account is valued as a whole')
+        cur.execute('UPDATE accounts SET notes = %s WHERE id = %s',
+                    (cellartracker.link_notes(a['notes'], body.linked), account_id))
+    if body.linked:
+        sync_cellars(force=True)
+    return {'linked': body.linked, 'status': cellar_status()}
+
+
+@app.post('/api/accounts/{account_id}/cellartracker/sync')
+def cellar_sync(account_id: int, user: dict = Depends(current_user)):
+    with cursor() as cur:
+        a = _own_account(cur, user['id'], account_id)
+    if not cellartracker.is_linked(a['notes']) or not _cellar_linkable(a, user['email']):
+        raise HTTPException(409, 'This account is not linked to CellarTracker')
+    sync_cellars(force=True)
+    return {'status': cellar_status()}
 
 
 class ValueBody(BaseModel):
