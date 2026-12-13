@@ -11,6 +11,7 @@ Investment and net worth tracker. FastAPI + PostgreSQL + one static page
 webapp/
   app.py            API, auth, Plaid sync, scheduler (one uvicorn worker)
   plaid_client.py   Plaid HTTP calls and row mapping; no database access
+  prices.py         daily closes for index-tracking tickers; no database access
   cellartracker.py  CellarTracker export: the wine cellar's value; no database access
   history.py        pure history math (carry-forward, resampling, flows)
   migrate.py        applies db/NNN_*.sql; never run by the server in production
@@ -39,6 +40,14 @@ deploy/             provision.sql and RUNBOOK.md for the host
 - Manual holdings with a ticker follow the latest close of a linked security
   with the same ticker.
 - Disconnecting an institution keeps its accounts, closed as of yesterday.
+- Index tracking: a manual account valued directly (no holdings) may set
+  `track_ticker` and `track_ref_date` (NULL: its latest value's day; a newer
+  recorded value clears it). From the latest recorded value's day on,
+  `load_observations` estimates it daily as value x close(day) / close(ref),
+  so net worth, flows and the weekly summary all use the estimate; pass
+  `estimate=False` for recorded values only. Closes live in `index_prices`
+  (dividend-adjusted, from Yahoo's keyless chart endpoint in `prices.py`),
+  refreshed every 6 hours and fetched at once when a ticker is set.
 - One kind of Plaid connection covers brokerages, banks and card issuers:
   Link requires Transactions (the widest base; Link lists only institutions and
   accounts supporting every required product) and has Investments as an

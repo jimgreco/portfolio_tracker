@@ -27,6 +27,25 @@ class CarryForward(unittest.TestCase):
         self.assertEqual(history.grouped_daily(ents, obs, days, lambda e: e['g']), {'a': [500, 300]})
 
 
+
+class Tracking(unittest.TestCase):
+    PRICES = [(d(0), 100.0), (d(3), 110.0), (d(5), 90.0)]
+
+    def test_price_on_uses_the_last_close_on_or_before(self):
+        self.assertIsNone(history.price_on(self.PRICES, d(-1)))
+        self.assertEqual(history.price_on(self.PRICES, d(4)), (d(3), 110.0))
+
+    def test_estimates_from_the_latest_recorded_value(self):
+        obs = [(d(-10), 500), (d(1), 1000)]
+        out = history.tracked_observations(obs, self.PRICES, d(0), d(6))
+        self.assertEqual(out[0], (d(-10), 500))                        # older values unchanged
+        self.assertEqual([v for _, v in out[1:]], [1000, 1000, 1100, 1100, 900, 900])
+
+    def test_no_close_by_the_reference_date_leaves_values_alone(self):
+        obs = [(d(1), 1000)]
+        self.assertEqual(history.tracked_observations(obs, self.PRICES, d(-2), d(6)), obs)
+
+
 class Resample(unittest.TestCase):
     def test_monthly_and_annual_pick_the_last_day_of_each_period(self):
         days = history.days_between(date(2025, 12, 30), date(2026, 2, 2))
