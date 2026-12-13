@@ -188,6 +188,11 @@ watch's current secondary-market price and records it here.
   126610LN), a quantity and a first price. The routine never sets a first price.
 - `GET /api/watch-values` lists those watches: one row per watch, with its brand,
   reference, quantity, last price and the day it was priced.
+- A watch can instead be its own manual account (valued directly, not by
+  holdings) whose name or notes name the brand and model, e.g. notes
+  `Rolex Submariner No-Date 124060`. These are listed under `accounts` with their
+  notes, and `POST /api/watch-values/accounts/<id>` with `{"value": N}` records
+  today's value under the same rules.
 - `POST /api/watch-values/<security_id>` with `{"price": N}` records today's price
   for one watch, and every holding of it revalues. It is refused when the price is
   more than 20% from the last one (enter those in the app), for anything that is

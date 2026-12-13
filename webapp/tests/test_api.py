@@ -630,6 +630,30 @@ class Api(unittest.TestCase):
         self.assertEqual(app._vehicle_mileage('31250 mi on 2026-06-01, 12,000 miles per year', on)['estimatedToday'], 31700)
         self.assertEqual(app._vehicle_mileage('31250 on 2026-02-30, 12000/yr', on)['asOf'], None)
 
+    def test_watch_accounts_described_in_notes(self):
+        sub = self.post('/api/accounts', {'name': 'Submariner', 'category': 'Other', 'value': 14000,
+                                          'value_day': '2026-06-01', 'notes': 'Rolex Submariner No-Date 124060'})['id']
+        tank = self.post('/api/accounts', {'name': "Wife's Tank", 'category': 'Collectibles', 'value': 3250,
+                                           'notes': 'Cartier Tank Francaise small steel W51008Q3'})['id']
+        self.post('/api/accounts', {'name': 'Rolex shares', 'category': 'Taxable', 'value': 100})
+        self.post('/api/accounts', {'name': 'Painting', 'category': 'Collectibles', 'value': 5000})
+        self.summary_on()
+        app.WATCH_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'WATCH_VALUES_WRITE', False)
+        listed = self.home('GET', '/api/watch-values')
+        self.assertEqual(listed['watches'], [])
+        self.assertEqual([(a['id'], a['notes'], a['value'], a['lastValued']) for a in listed['accounts']], [
+            (sub, 'Rolex Submariner No-Date 124060', 14000, '2026-06-01'),
+            (tank, 'Cartier Tank Francaise small steel W51008Q3', 3250, '2026-06-15')])
+        self.assertEqual(self.home('POST', f'/api/watch-values/accounts/{sub}', {'value': 14350}),
+                         {'id': sub, 'day': '2026-06-15', 'value': 14350, 'previous': 14000})
+        self.assertIn('must be entered in the app',
+                      self.home('POST', f'/api/watch-values/accounts/{tank}', {'value': 5000}, status=422)['error'])
+        painting = [a for a in self.get('/api/accounts')['accounts'] if a['name'] == 'Painting'][0]['id']
+        self.home('POST', f'/api/watch-values/accounts/{painting}', {'value': 5100}, status=404)
+        app.WATCH_VALUES_WRITE = False
+        self.home('POST', f'/api/watch-values/accounts/{sub}', {'value': 14400}, status=404)
+
     # ── CellarTracker ───────────────────────────────────────────────────────
     def cellar_on(self, result=None, error=None):
         calls = []
