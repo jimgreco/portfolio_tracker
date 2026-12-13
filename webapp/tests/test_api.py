@@ -527,7 +527,7 @@ class Api(unittest.TestCase):
         app._cellar.update(at=None, ok=None, error=None)
         return calls
 
-    def test_cellar_link_records_todays_value_once_a_day(self):
+    def test_cellar_link_records_todays_value_once_a_month(self):
         calls = self.cellar_on()
         wine = self.post('/api/accounts', {'name': 'Wine cellar', 'category': 'Other', 'value': 40000,
                                            'value_day': '2026-01-01', 'notes': 'In the basement'})['id']
@@ -540,14 +540,21 @@ class Api(unittest.TestCase):
         self.assertTrue(detail['cellartracker']['linked'])
         self.assertEqual(detail['values'][0], {'day': '2026-06-15', 'value': 48250.5, 'source': 'sync'})
         self.assertEqual(detail['values'][1]['value'], 40000)
-        # Already valued today: the scheduler leaves CellarTracker alone.
+        # Already valued this month: the scheduler leaves CellarTracker alone,
+        # later in the month too, and asks again in the next one.
         app._cellar['at'] = None
         self.assertIsNone(app.sync_cellars())
+        app.today = lambda: date(2026, 6, 30)
+        self.assertIsNone(app.sync_cellars())
         self.assertEqual(len(calls), 1)
+        app.today = lambda: date(2026, 7, 1)
+        self.assertEqual(app.sync_cellars()['bottles'], 120)
+        self.assertEqual(len(calls), 2)
+        app.today = lambda: TODAY
         # Unlinking removes the line and keeps the history.
         self.post(f'/api/accounts/{wine}/cellartracker', {'linked': False})
         detail = self.get(f'/api/accounts/{wine}')
-        self.assertEqual((detail['account']['notes'], len(detail['values'])), ('In the basement', 2))
+        self.assertEqual((detail['account']['notes'], len(detail['values'])), ('In the basement', 3))
         self.post(f'/api/accounts/{wine}/cellartracker/sync', status=409)
 
     def test_cellar_failure_keeps_the_value_and_reports_it(self):

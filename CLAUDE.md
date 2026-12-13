@@ -94,7 +94,7 @@ PORTFOLIO_TEST_DATABASE_URL=postgresql://localhost/portfolio_test python -m unit
   take the weekly-summary token, are a 404 unless `HOME_VALUES_WRITE=true`, and
   refuse a move of more than 20%. Nothing else may be made writable by that token.
 - A manual asset account with a `Value: CellarTracker` line in its notes takes
-  its value from CellarTracker once a day (`cellartracker.py`, Inventory
+  its value from CellarTracker once a month (`cellartracker.py`, Inventory
   export, `CELLARTRACKER_USER`/`CELLARTRACKER_PASSWORD`). The export URL holds
   the password: never put it in an error or a log line.
 - A merge to `main` releases. Put `[skip ci]` in the squash subject for
