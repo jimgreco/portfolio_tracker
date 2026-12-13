@@ -39,6 +39,9 @@ deploy/             provision.sql and RUNBOOK.md for the host
   closed", not market movement.
 - Manual holdings with a ticker follow the latest close of a linked security
   with the same ticker.
+- A manual holding may name a watch by `brand` and `reference` (both or
+  neither); the monthly watch routine reprices it per watch through
+  `record_manual_price`, with `price_source = 'watch-market'`.
 - Disconnecting an institution keeps its accounts, closed as of yesterday.
 - Index tracking: a manual account valued directly (no holdings) may set
   `track_ticker` and `track_ref_date` (NULL: its latest value's day; a newer
@@ -92,7 +95,12 @@ PORTFOLIO_TEST_DATABASE_URL=postgresql://localhost/portfolio_test python -m unit
 - `GET /api/home-values` and `POST /api/home-values/{id}` let the monthly
   home-value routine record today's value for a manual real-estate asset. They
   take the weekly-summary token, are a 404 unless `HOME_VALUES_WRITE=true`, and
-  refuse a move of more than 20%. Nothing else may be made writable by that token.
+  refuse a move of more than 20%.
+- `GET /api/watch-values` and `POST /api/watch-values/{security_id}` let the
+  monthly watch-value routine record today's market price for a manual holding
+  named by `brand` + `reference` (e.g. Rolex 126610LN). Same token, a 404 unless
+  `WATCH_VALUES_WRITE=true`, and a move of more than 20% is refused. Nothing else
+  may be made writable by that token.
 - A manual asset account with a `Value: CellarTracker` line in its notes takes
   its value from CellarTracker once a month (`cellartracker.py`, Inventory
   export, `CELLARTRACKER_USER`/`CELLARTRACKER_PASSWORD`). The export URL holds
