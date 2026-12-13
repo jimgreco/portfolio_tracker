@@ -528,7 +528,7 @@ function accountDialog(acct = null) {
 }
 
 function cellarNote(st) {
-  const base = 'Value from CellarTracker, once a day.';
+  const base = 'Value from CellarTracker, once a month.';
   if (!st || st.ok == null) return `<div class="small muted" style="margin:-8px 0 12px">${base}</div>`;
   if (!st.ok) return `<div class="small" style="margin:-8px 0 12px;color:var(--down)">${base} Last try failed: ${esc(st.error || 'unknown error')}</div>`;
   const unv = st.unvalued ? ` (${st.unvalued} at purchase price)` : '';
@@ -602,7 +602,7 @@ async function viewAccount(main, id) {
     f => api(`/api/accounts/${a.id}/values`, {method: 'POST', body: {day: f.day, value: numOrNull(f.value)}}));
   if (manual && !ct.linked) $('#add-holding').onclick = () => holdingDialog(a.id);
   const ctLink = $('#ct-link'), ctSync = $('#ct-sync');
-  if (ctLink) ctLink.onclick = () => dialog(`<h2>Value from CellarTracker</h2><p class="small muted" style="margin:0">Each day this account takes the cellar's value from CellarTracker: the sum of its valuations for the bottles in the cellar (purchase price where it has none). Past values stay as they are. This adds a <b>Value: CellarTracker</b> line to the notes; remove the line to stop.</p>`,
+  if (ctLink) ctLink.onclick = () => dialog(`<h2>Value from CellarTracker</h2><p class="small muted" style="margin:0">Once a month this account takes the cellar's value from CellarTracker: the sum of its valuations for the bottles in the cellar (purchase price where it has none). Past values stay as they are. This adds a <b>Value: CellarTracker</b> line to the notes; remove the line to stop.</p>`,
     async () => { const r = await api(`/api/accounts/${a.id}/cellartracker`, {method: 'POST', body: {linked: true}}); if (r.status?.error) toast(r.status.error); });
   if (ctSync) ctSync.onclick = async () => {
     ctSync.disabled = true;

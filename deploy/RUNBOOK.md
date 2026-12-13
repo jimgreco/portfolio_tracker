@@ -148,7 +148,8 @@ the routine's writes, remove the variable and recreate the service.
 
 ## 8. Wine cellar from CellarTracker (optional)
 
-A manual asset account can take its value from CellarTracker once a day: the
+A manual asset account can take its value from CellarTracker once a month
+(the first check of each calendar month): the
 sum of CellarTracker's valuations for the bottles in the cellar, from the
 account's CSV export (`xlquery.asp`, `Table=Inventory`). A bottle without a
 valuation counts at its purchase price. History before the link is kept.

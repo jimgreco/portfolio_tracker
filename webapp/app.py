@@ -71,7 +71,8 @@ HOME_VALUE_MAX_MOVE = 0.20
 WATCH_VALUES_WRITE = os.getenv('WATCH_VALUES_WRITE', 'false').lower() in ('true', '1', 'yes')
 # A new watch price further than this from the last one is refused as a likely mismatch.
 WATCH_VALUE_MAX_MOVE = 0.20
-# CellarTracker: an account linked to it takes the cellar's value once a day.
+# CellarTracker: an account linked to it takes the cellar's value once a month
+# (the first scheduler pass of each calendar month), or when asked.
 # With CELLARTRACKER_EMAIL set, only that user's accounts can be linked.
 CELLARTRACKER_EMAIL = os.getenv('CELLARTRACKER_EMAIL', '').strip().lower()
 CELLAR_RETRY_SECONDS = 6 * 3600   # after a failed download
@@ -481,16 +482,16 @@ def _cellar_accounts(cur):
     """Open manual asset accounts, without holdings, linked to CellarTracker."""
     cur.execute("""SELECT a.id, a.notes, u.email,
                           (SELECT value FROM account_values v WHERE v.account_id = a.id ORDER BY day DESC LIMIT 1) AS last_value,
-                          EXISTS (SELECT 1 FROM account_values v WHERE v.account_id = a.id AND v.day = %s
-                                  AND v.source = 'sync') AS synced_today
+                          EXISTS (SELECT 1 FROM account_values v WHERE v.account_id = a.id AND v.day >= %s
+                                  AND v.source = 'sync') AS synced_this_month
                    FROM accounts a JOIN users u ON u.id = a.user_id
                    WHERE a.source = 'manual' AND a.kind = 'asset' AND a.closed_on IS NULL
-                     AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.account_id = a.id)""", (today(),))
+                     AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.account_id = a.id)""", (today().replace(day=1),))
     return [dict(r) for r in cur.fetchall() if cellartracker.is_linked(r['notes']) and _cellar_user_ok(r['email'])]
 
 
 def sync_cellars(force=False):
-    """Record today's cellar value on every linked account: once a day, or now
+    """Record today's cellar value on every linked account: once a month, or now
     when forced. Returns the result, or None when nothing was downloaded."""
     if not cellartracker.enabled():
         return None
@@ -500,7 +501,7 @@ def sync_cellars(force=False):
             return None
         with cursor() as cur:
             linked = _cellar_accounts(cur)
-        if not linked or (not force and all(a['synced_today'] for a in linked)):
+        if not linked or (not force and all(a['synced_this_month'] for a in linked)):
             return None
         _cellar['at'] = now
         try:
