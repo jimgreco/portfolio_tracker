@@ -66,6 +66,11 @@ WEEKLY_SUMMARY_EMAIL = os.getenv('WEEKLY_SUMMARY_EMAIL', '').strip().lower()
 HOME_VALUES_WRITE = os.getenv('HOME_VALUES_WRITE', 'false').lower() in ('true', '1', 'yes')
 # A new home value further than this from the last one is refused as a likely mistake.
 HOME_VALUE_MAX_MOVE = 0.20
+# Lets the same token record watch market prices (the monthly watch-value
+# routine). Off unless set to true.
+WATCH_VALUES_WRITE = os.getenv('WATCH_VALUES_WRITE', 'false').lower() in ('true', '1', 'yes')
+# A new watch price further than this from the last one is refused as a likely mismatch.
+WATCH_VALUE_MAX_MOVE = 0.20
 # CellarTracker: an account linked to it takes the cellar's value once a day.
 # With CELLARTRACKER_EMAIL set, only that user's accounts can be linked.
 CELLARTRACKER_EMAIL = os.getenv('CELLARTRACKER_EMAIL', '').strip().lower()
@@ -79,8 +84,9 @@ PRICE_REFRESH_HOURS = float(os.getenv('INDEX_PRICE_REFRESH_HOURS', '6'))
 STALE_PRICE_DAYS = 5
 
 MANUAL_CATEGORIES = ['Taxable', 'Retirement', 'Education & health', 'Cash', 'Real estate', 'Private',
-                     'Crypto', 'Vehicles', 'Other', 'Loans', 'Credit cards']
-CATEGORY_CLASS = {'Cash': 'Cash', 'Real estate': 'Real estate', 'Private': 'Private', 'Crypto': 'Crypto'}
+                     'Crypto', 'Vehicles', 'Collectibles', 'Other', 'Loans', 'Credit cards']
+CATEGORY_CLASS = {'Cash': 'Cash', 'Real estate': 'Real estate', 'Private': 'Private', 'Crypto': 'Crypto',
+                  'Collectibles': 'Collectibles'}
 FLOW_SUBTYPES = {'deposit', 'withdrawal', 'contribution', 'transfer', 'distribution'}
 
 _signer = URLSafeTimedSerializer(SECRET_KEY)
@@ -308,6 +314,17 @@ def set_value(cur, account_id, day, value, source):
         cur.execute("""UPDATE accounts SET track_ref_date = NULL WHERE id = %s AND track_ref_date IS NOT NULL
                        AND NOT EXISTS (SELECT 1 FROM account_values WHERE account_id = %s AND day > %s)""",
                     (account_id, account_id, day))
+
+
+def record_manual_price(cur, security_id, price, day, source):
+    """Set a manual security's price as of `day` and revalue every holding of
+    it, snapshotting each account so the history shows the move."""
+    cur.execute("""UPDATE securities SET close_price = %s, close_price_as_of = %s, price_source = %s, updated_at = NOW()
+                   WHERE id = %s AND plaid_security_id IS NULL""", (price, day, source, security_id))
+    cur.execute("""UPDATE holdings SET price = %s, value = round(quantity * %s, 2), price_as_of = %s, updated_at = NOW()
+                   WHERE security_id = %s RETURNING account_id""", (price, price, day, security_id))
+    for account_id in {r['account_id'] for r in cur.fetchall()}:
+        snapshot_holdings(cur, account_id, day, 'holdings')
 
 
 def refresh_manual_prices(cur, user_id):
@@ -1212,6 +1229,72 @@ def home_value_set(account_id: int, body: HomeValueBody, request: Request):
     return {'id': account_id, 'day': today().isoformat(), 'value': value, 'previous': last}
 
 
+# ── Watch values (monthly routine) ───────────────────────────────────────────────
+def _watches(cur, user_id):
+    """Manual holdings named by brand and reference, in open manual accounts,
+    one row per watch security (a watch held twice is priced once)."""
+    cur.execute("""SELECT s.id, s.name, s.brand, s.reference, s.close_price, s.close_price_as_of,
+                          SUM(h.quantity) AS quantity
+                   FROM securities s JOIN holdings h ON h.security_id = s.id JOIN accounts a ON a.id = h.account_id
+                   WHERE s.user_id = %s AND s.plaid_security_id IS NULL AND s.reference IS NOT NULL
+                     AND a.user_id = %s AND a.source = 'manual' AND a.closed_on IS NULL
+                   GROUP BY s.id ORDER BY s.id""", (user_id, user_id))
+    return cur.fetchall()
+
+
+def _watch_values_user(request, cur):
+    """The summary token's user, when watch values are turned on; else None."""
+    if not WATCH_VALUES_WRITE or not _summary_token_ok(request):
+        return None
+    cur.execute('SELECT id FROM users WHERE lower(email) = %s', (WEEKLY_SUMMARY_EMAIL,))
+    return cur.fetchone()
+
+
+@app.get('/api/watch-values')
+def watch_values(request: Request):
+    """The watches the monthly routine may reprice, by brand and reference.
+    Same token and 404 rules as the weekly summary, and off unless
+    WATCH_VALUES_WRITE is set."""
+    with cursor() as cur:
+        user = _watch_values_user(request, cur)
+        if not user:
+            return JSONResponse({'error': 'not found'}, status_code=404)
+        watches = [{'id': w['id'], 'name': w['name'], 'brand': w['brand'], 'reference': w['reference'],
+                    'quantity': num(w['quantity']), 'price': num(w['close_price']),
+                    'lastValued': w['close_price_as_of'].isoformat() if w['close_price_as_of'] else None}
+                   for w in _watches(cur, user['id'])]
+    return {'asOf': today().isoformat(), 'maxMovePct': round(WATCH_VALUE_MAX_MOVE * 100), 'watches': watches}
+
+
+class WatchValueBody(BaseModel):
+    price: float = Field(gt=0, lt=1e8)
+
+
+@app.post('/api/watch-values/{security_id}')
+def watch_value_set(security_id: int, body: WatchValueBody, request: Request):
+    """Record today's market price for one watch (per watch, not per holding).
+    The only other thing the summary token can change: a manual watch holding,
+    today, within a set distance of its last price."""
+    with cursor() as cur:
+        user = _watch_values_user(request, cur)
+        if not user:
+            return JSONResponse({'error': 'not found'}, status_code=404)
+        watch = next((w for w in _watches(cur, user['id']) if w['id'] == security_id), None)
+        if not watch:
+            return JSONResponse({'error': 'not a watch this route can reprice'}, status_code=404)
+        last = num(watch['close_price'])
+        price = round(body.price, 2)
+        if not last or last <= 0:
+            return JSONResponse({'error': 'the watch has no price yet; enter the first one in the app'}, status_code=422)
+        move = abs(price - last) / last
+        if move > WATCH_VALUE_MAX_MOVE:
+            return JSONResponse({'error': f'{price:.0f} is {move * 100:.0f}% from the last price {last:.0f}; '
+                                          f'more than {WATCH_VALUE_MAX_MOVE * 100:.0f}% must be entered in the app'},
+                                status_code=422)
+        record_manual_price(cur, security_id, price, today(), 'watch-market')
+    return {'id': security_id, 'day': today().isoformat(), 'price': price, 'previous': last}
+
+
 # ── Accounts ─────────────────────────────────────────────────────────────────────
 def _own_account(cur, user_id, account_id):
     cur.execute('SELECT * FROM accounts WHERE id = %s AND user_id = %s', (account_id, user_id))
@@ -1252,7 +1335,7 @@ def account_detail(account_id: int, user: dict = Depends(current_user)):
     with cursor() as cur:
         a = _own_account(cur, user['id'], account_id)
         cur.execute("""SELECT s.id AS security_id, s.ticker, s.name, s.type, COALESCE(s.class_override, s.asset_class) AS asset_class,
-                              s.plaid_security_id IS NULL AS manual, h.quantity, h.price, h.value, h.cost_basis, h.price_as_of
+                              s.plaid_security_id IS NULL AS manual, s.brand, s.reference, s.price_source, h.quantity, h.price, h.value, h.cost_basis, h.price_as_of
                        FROM holdings h JOIN securities s ON s.id = h.security_id
                        WHERE h.account_id = %s ORDER BY h.value DESC""", (account_id,))
         holdings = [clean(r) for r in cur.fetchall()]
@@ -1469,12 +1552,26 @@ def value_delete(account_id: int, day: date, user: dict = Depends(current_user))
 class HoldingBody(BaseModel):
     name: str = Field(default='', max_length=200)
     ticker: Optional[str] = Field(default=None, max_length=20)
+    brand: Optional[str] = Field(default=None, max_length=60)
+    reference: Optional[str] = Field(default=None, max_length=40)
     asset_class: str = 'Other'
     quantity: Optional[float] = None
     price: Optional[float] = None
     value: Optional[float] = None
     cost_basis: Optional[float] = None
     security_id: Optional[int] = None
+
+
+def _watch_fields(body):
+    """(brand, reference) for a holding, both or neither: a reference alone
+    can't be looked up, and a brand alone names no watch."""
+    brand = re.sub(r'\s+', ' ', body.brand or '').strip() or None
+    reference = re.sub(r'\s+', '', body.reference or '').upper() or None
+    if bool(brand) != bool(reference):
+        raise HTTPException(422, 'Give both the brand and the reference number, or neither')
+    if reference and not re.fullmatch(r'[A-Z0-9][A-Z0-9.\-/]{1,39}', reference):
+        raise HTTPException(422, 'Reference numbers are letters, digits, dots, dashes and slashes')
+    return brand, reference
 
 
 def _holding_numbers(body, plaid_price):
@@ -1505,13 +1602,15 @@ def holding_add(account_id: int, body: HoldingBody, user: dict = Depends(current
             if r:
                 plaid_price, as_of = float(r['close_price']), r['close_price_as_of']
         quantity, price, value = _holding_numbers(body, plaid_price)
-        name = body.name.strip() or ticker
+        brand, reference = _watch_fields(body)
+        name = body.name.strip() or ticker or (f'{brand} {reference}' if reference else '')
         if not name:
             raise HTTPException(422, 'Name the holding')
-        cur.execute("""INSERT INTO securities (user_id, ticker, name, type, asset_class, close_price, close_price_as_of)
-                       VALUES (%s, %s, %s, 'manual', %s, %s, %s) RETURNING id""",
+        cur.execute("""INSERT INTO securities (user_id, ticker, name, type, asset_class, close_price, close_price_as_of,
+                                                brand, reference, price_source)
+                       VALUES (%s, %s, %s, 'manual', %s, %s, %s, %s, %s, 'manual') RETURNING id""",
                     (user['id'], ticker, name, body.asset_class, price,
-                     as_of if body.price is None and plaid_price is not None else today()))
+                     as_of if body.price is None and plaid_price is not None else today(), brand, reference))
         sid = cur.fetchone()['id']
         cur.execute("""INSERT INTO holdings (account_id, security_id, quantity, price, value, cost_basis, price_as_of)
                        VALUES (%s, %s, %s, %s, %s, %s, %s)""",
@@ -1535,10 +1634,12 @@ def holding_update(account_id: int, security_id: int, body: HoldingBody, user: d
         ticker = (body.ticker or '').strip().upper() or None
         if body.asset_class not in ASSET_CLASSES:
             raise HTTPException(422, 'Unknown asset class')
+        brand, reference = _watch_fields(body)
         cur.execute("""UPDATE securities SET name = %s, ticker = %s, asset_class = %s, close_price = %s,
-                           close_price_as_of = %s, updated_at = NOW() WHERE id = %s AND user_id = %s""",
+                           close_price_as_of = %s, brand = %s, reference = %s, price_source = 'manual',
+                           updated_at = NOW() WHERE id = %s AND user_id = %s""",
                     (body.name.strip() or ticker or sec['name'], ticker, body.asset_class, price, today(),
-                     security_id, user['id']))
+                     brand, reference, security_id, user['id']))
         cur.execute("""UPDATE holdings SET quantity = %s, price = %s, value = %s, cost_basis = %s, price_as_of = %s,
                            updated_at = NOW() WHERE account_id = %s AND security_id = %s""",
                     (quantity, price, value, body.cost_basis, today(), account_id, security_id))

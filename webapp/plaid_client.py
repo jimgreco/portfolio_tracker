@@ -178,7 +178,7 @@ def transactions_window(synced_through, today):
 
 # ── Mapping ──────────────────────────────────────────────────────────────────────
 
-ASSET_CLASSES = ['Stocks', 'Funds', 'Bonds', 'Cash', 'Crypto', 'Options', 'Real estate', 'Private', 'Other']
+ASSET_CLASSES = ['Stocks', 'Funds', 'Bonds', 'Cash', 'Crypto', 'Options', 'Real estate', 'Private', 'Collectibles', 'Other']
 
 
 def asset_class(security):

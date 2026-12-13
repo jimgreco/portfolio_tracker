@@ -176,3 +176,29 @@ valuation counts at its purchase price. History before the link is kept.
    An export that lists no bottles is not recorded over a cellar that had value.
 
 After changing the CellarTracker password, update it in both env files.
+
+## 9. Watch values (optional)
+
+A monthly Claude routine (weekly-review `routine/WATCH_VALUES.md`) looks up each
+watch's current secondary-market price and records it here.
+
+- Enter each watch once in the app as a holding of a manual account (category
+  **Collectibles** suits), with its **Brand** and **Reference** (e.g. Rolex,
+  126610LN), a quantity and a first price. The routine never sets a first price.
+- `GET /api/watch-values` lists those watches: one row per watch, with its brand,
+  reference, quantity, last price and the day it was priced.
+- `POST /api/watch-values/<security_id>` with `{"price": N}` records today's price
+  for one watch, and every holding of it revalues. It is refused when the price is
+  more than 20% from the last one (enter those in the app), for anything that is
+  not such a watch, and for a watch with no price yet.
+
+Both use the weekly-summary token (§6) and are a 404 unless this is also set in
+`~/deploy/portfolio.env`:
+
+```
+WATCH_VALUES_WRITE=true
+```
+
+Recreate the `portfolio` service after adding it. Migration `003_watches.sql`
+must be applied (§2) before the release that needs it. To stop the
+routine's writes, remove the variable and recreate the service.
