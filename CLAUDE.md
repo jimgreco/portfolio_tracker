@@ -103,8 +103,15 @@ PORTFOLIO_TEST_DATABASE_URL=postgresql://localhost/portfolio_test python -m unit
 - `GET /api/watch-values` and `POST /api/watch-values/{security_id}` let the
   monthly watch-value routine record today's market price for a manual holding
   named by `brand` + `reference` (e.g. Rolex 126610LN). Same token, a 404 unless
-  `WATCH_VALUES_WRITE=true`, and a move of more than 20% is refused. Nothing else
-  may be made writable by that token.
+  `WATCH_VALUES_WRITE=true`, and a move of more than 20% is refused. A watch
+  kept as its own account (open manual asset valued directly, a watch brand in
+  its name or notes, `WATCH_BRANDS`) is listed under `accounts` with its notes,
+  and revalued by `POST /api/watch-values/accounts/{account_id}` `{"value"}`.
+- `GET /api/vehicle-values` and `POST /api/vehicle-values/{id}` let the monthly
+  vehicle-value routine record today's value for a manual Vehicles asset, priced
+  by its `Vehicle:`, `Mileage:`, `Condition:` and `ZIP:` notes lines. Same token,
+  a 404 unless `VEHICLE_VALUES_WRITE=true`, and a move of more than 15% is
+  refused. Nothing else may be made writable by that token.
 - A manual asset account with a `Value: CellarTracker` line in its notes takes
   its value from CellarTracker once a month (`cellartracker.py`, Inventory
   export, `CELLARTRACKER_USER`/`CELLARTRACKER_PASSWORD`). The export URL holds

@@ -188,6 +188,11 @@ watch's current secondary-market price and records it here.
   126610LN), a quantity and a first price. The routine never sets a first price.
 - `GET /api/watch-values` lists those watches: one row per watch, with its brand,
   reference, quantity, last price and the day it was priced.
+- A watch can instead be its own manual account (valued directly, not by
+  holdings) whose name or notes name the brand and model, e.g. notes
+  `Rolex Submariner No-Date 124060`. These are listed under `accounts` with their
+  notes, and `POST /api/watch-values/accounts/<id>` with `{"value": N}` records
+  today's value under the same rules.
 - `POST /api/watch-values/<security_id>` with `{"price": N}` records today's price
   for one watch, and every holding of it revalues. It is refused when the price is
   more than 20% from the last one (enter those in the app), for anything that is
@@ -203,3 +208,40 @@ WATCH_VALUES_WRITE=true
 Recreate the `portfolio` service after adding it. Migration `003_watches.sql`
 must be applied (§2) before the release that needs it. To stop the
 routine's writes, remove the variable and recreate the service.
+
+## 10. Vehicle values (optional)
+
+A monthly Claude routine (weekly-review `routine/VEHICLE_VALUES.md`) looks up each
+vehicle's current private-party value and records it here.
+
+- Enter each vehicle once in the app as a manual asset account in the
+  **Vehicles** category, valued directly, with a first value. The routine never
+  sets a first value. Give it these lines in its notes, in any order (without a
+  `Vehicle:` line the account name is used):
+
+  ```
+  Vehicle: 2021 BMW X3 xDrive30i
+  Mileage: 26000 on 2026-12-13, 10000 a year
+  Condition: Good
+  ZIP: 10016
+  ```
+
+  The mileage reading's date and yearly miles are optional; with both, the list
+  carries an estimate of today's mileage so the reading need not be updated
+  every month.
+- `GET /api/vehicle-values` lists those vehicles with the parsed details, last
+  value and the day it was valued.
+- `POST /api/vehicle-values/<id>` with `{"value": N}` records today's value. It
+  is refused when the value is more than 15% from the last one (enter those in
+  the app), for anything that is not such a vehicle, and for a vehicle with no
+  value yet.
+
+Both use the weekly-summary token (§6) and are a 404 unless this is also set in
+`~/deploy/portfolio.env`:
+
+```
+VEHICLE_VALUES_WRITE=true
+```
+
+Recreate the `portfolio` service after adding it. No migration is needed. To stop
+the routine's writes, remove the variable and recreate the service.

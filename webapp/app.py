@@ -71,6 +71,9 @@ HOME_VALUE_MAX_MOVE = 0.20
 WATCH_VALUES_WRITE = os.getenv('WATCH_VALUES_WRITE', 'false').lower() in ('true', '1', 'yes')
 # A new watch price further than this from the last one is refused as a likely mismatch.
 WATCH_VALUE_MAX_MOVE = 0.20
+# The same for vehicles (the monthly vehicle-value routine), separately switched.
+VEHICLE_VALUES_WRITE = os.getenv('VEHICLE_VALUES_WRITE', 'false').lower() in ('true', '1', 'yes')
+VEHICLE_VALUE_MAX_MOVE = 0.15
 # CellarTracker: an account linked to it takes the cellar's value once a month
 # (the first scheduler pass of each calendar month), or when asked.
 # With CELLARTRACKER_EMAIL set, only that user's accounts can be linked.
@@ -1208,14 +1211,19 @@ def weekly_summary(request: Request, week: str = ''):
 
 
 # ── Home values (monthly routine) ────────────────────────────────────────────────
+def _note_line(account, key):
+    """The text after a `Key:` line in the account's notes, or None."""
+    for line in (account['notes'] or '').splitlines():
+        m = re.match(r'\s*' + re.escape(key) + r'\s*:\s*(.+)', line, re.I)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
 def _home_address(account):
     """The address to look a home up by: an `Address:` line in the account's
     notes, or else its name."""
-    for line in (account['notes'] or '').splitlines():
-        m = re.match(r'\s*address\s*:\s*(.+)', line, re.I)
-        if m:
-            return m.group(1).strip()
-    return account['name']
+    return _note_line(account, 'address') or account['name']
 
 
 def _homes(cur, user_id):
@@ -1311,7 +1319,53 @@ def watch_values(request: Request):
                     'quantity': num(w['quantity']), 'price': num(w['close_price']),
                     'lastValued': w['close_price_as_of'].isoformat() if w['close_price_as_of'] else None}
                    for w in _watches(cur, user['id'])]
-    return {'asOf': today().isoformat(), 'maxMovePct': round(WATCH_VALUE_MAX_MOVE * 100), 'watches': watches}
+        accounts = [{'id': a['id'], 'name': a['name'], 'notes': (a['notes'] or '')[:1000],
+                     'value': num(a['current_value']),
+                     'lastValued': a['value_day'].isoformat() if a['value_day'] else None}
+                    for a in _watch_accounts(cur, user['id'])]
+    return {'asOf': today().isoformat(), 'maxMovePct': round(WATCH_VALUE_MAX_MOVE * 100), 'watches': watches,
+            'accounts': accounts}
+
+
+@app.post('/api/watch-values/accounts/{account_id}')
+def watch_account_value_set(account_id: int, body: HomeValueBody, request: Request):
+    """Record today's value for a watch kept as its own account. Same rules
+    as a watch holding: today only, and within a set distance of the last value."""
+    with cursor() as cur:
+        user = _watch_values_user(request, cur)
+        if not user:
+            return JSONResponse({'error': 'not found'}, status_code=404)
+        acct = next((a for a in _watch_accounts(cur, user['id']) if a['id'] == account_id), None)
+        if not acct:
+            return JSONResponse({'error': 'not a watch this route can revalue'}, status_code=404)
+        last = num(acct['current_value'])
+        value = round(body.value, 2)
+        if not last or last <= 0:
+            return JSONResponse({'error': 'the watch has no value yet; enter the first one in the app'}, status_code=422)
+        move = abs(value - last) / last
+        if move > WATCH_VALUE_MAX_MOVE:
+            return JSONResponse({'error': f'{value:.0f} is {move * 100:.0f}% from the last value {last:.0f}; '
+                                          f'more than {WATCH_VALUE_MAX_MOVE * 100:.0f}% must be entered in the app'},
+                                status_code=422)
+        set_value(cur, account_id, today(), value, 'manual')
+    return {'id': account_id, 'day': today().isoformat(), 'value': value, 'previous': last}
+
+
+WATCH_BRANDS = re.compile(
+    r'\b(rolex|cartier|omega|tudor|patek|audemars|vacheron|jaeger|lange|breitling|panerai|iwc|tag heuer|'
+    r'heuer|grand seiko|seiko|hublot|longines|zenith|blancpain|breguet|chopard|bulgari|bvlgari|tissot|'
+    r'oris|hermes|herm\u00e8s|piaget|richard mille|ulysse nardin|girard|glash\u00fctte|nomos|bell & ross)\b', re.I)
+NOT_WATCH_CATEGORIES = {'Real estate', 'Vehicles', 'Cash', 'Loans', 'Credit cards', 'Retirement', 'Taxable',
+                        'Education & health', 'Crypto'}
+
+
+def _watch_accounts(cur, user_id):
+    """Open manual assets valued directly whose name or notes name a watch
+    brand: a watch kept as its own account, described in its notes."""
+    return [a for a in load_accounts(cur, user_id, include_excluded=True)
+            if a['source'] == 'manual' and a['kind'] == 'asset' and not a['closed_on']
+            and not a['holdings_count'] and not is_tracked(a) and a['category'] not in NOT_WATCH_CATEGORIES
+            and WATCH_BRANDS.search(f"{a['name']}\n{a['notes'] or ''}")]
 
 
 class WatchValueBody(BaseModel):
@@ -1342,6 +1396,87 @@ def watch_value_set(security_id: int, body: WatchValueBody, request: Request):
         record_manual_price(cur, security_id, price, today(), 'watch-market')
     return {'id': security_id, 'day': today().isoformat(), 'price': price, 'previous': last}
 
+
+
+# ── Vehicle values (monthly routine) ─────────────────────────────────────────────
+def _vehicle_mileage(text, on):
+    """`24000 on 2026-12-12, 10000 a year` (date and yearly miles optional) as
+    the recorded reading and an estimate for `on`; None if no reading."""
+    m = re.match(r'\s*([\d,]+)\s*(?:mi(?:les)?)?\b', text or '', re.I)
+    if not m:
+        return None
+    miles = int(m.group(1).replace(',', ''))
+    d = re.search(r'\b(\d{4}-\d{2}-\d{2})\b', text)
+    y = re.search(r'([\d,]+)\s*(?:mi(?:les)?\s*)?(?:a|per|/)\s*(?:year|yr)\b', text, re.I)
+    try:
+        as_of = date.fromisoformat(d.group(1)) if d else None
+    except ValueError:
+        as_of = None
+    per_year = int(y.group(1).replace(',', '')) if y else None
+    estimate = miles
+    if as_of and per_year and on > as_of:
+        estimate = round(miles + per_year * (on - as_of).days / 365.25, -2)
+    return {'miles': miles, 'asOf': as_of.isoformat() if as_of else None, 'perYear': per_year,
+            'estimatedToday': int(estimate)}
+
+
+def _vehicles(cur, user_id):
+    """Open manual vehicle assets whose value is recorded directly."""
+    return [a for a in load_accounts(cur, user_id, include_excluded=True)
+            if a['source'] == 'manual' and a['kind'] == 'asset' and a['category'] == 'Vehicles'
+            and not a['closed_on'] and not a['holdings_count']]
+
+
+def _vehicle_values_user(request, cur):
+    """The summary token's user, when vehicle values are turned on; else None."""
+    if not VEHICLE_VALUES_WRITE or not _summary_token_ok(request):
+        return None
+    cur.execute('SELECT id FROM users WHERE lower(email) = %s', (WEEKLY_SUMMARY_EMAIL,))
+    return cur.fetchone()
+
+
+@app.get('/api/vehicle-values')
+def vehicle_values(request: Request):
+    """The vehicles the monthly routine may revalue, with what to price each by:
+    the `Vehicle:`, `Mileage:`, `Condition:` and `ZIP:` lines of its notes. Same
+    token and 404 rules as the weekly summary, and off unless VEHICLE_VALUES_WRITE."""
+    t = today()
+    with cursor() as cur:
+        user = _vehicle_values_user(request, cur)
+        if not user:
+            return JSONResponse({'error': 'not found'}, status_code=404)
+        vehicles = [{'id': a['id'], 'name': a['name'], 'vehicle': _note_line(a, 'vehicle') or a['name'],
+                     'mileage': _vehicle_mileage(_note_line(a, 'mileage'), t),
+                     'condition': _note_line(a, 'condition'), 'zip': _note_line(a, 'zip'),
+                     'value': num(a['current_value']),
+                     'lastValued': a['value_day'].isoformat() if a['value_day'] else None}
+                    for a in _vehicles(cur, user['id'])]
+    return {'asOf': t.isoformat(), 'maxMovePct': round(VEHICLE_VALUE_MAX_MOVE * 100), 'vehicles': vehicles}
+
+
+@app.post('/api/vehicle-values/{account_id}')
+def vehicle_value_set(account_id: int, body: HomeValueBody, request: Request):
+    """Record today's value for one vehicle: a manual vehicle asset, today,
+    within a set distance of its last value. Anything further off is refused
+    for the owner to enter."""
+    with cursor() as cur:
+        user = _vehicle_values_user(request, cur)
+        if not user:
+            return JSONResponse({'error': 'not found'}, status_code=404)
+        car = next((a for a in _vehicles(cur, user['id']) if a['id'] == account_id), None)
+        if not car:
+            return JSONResponse({'error': 'not a vehicle this route can revalue'}, status_code=404)
+        last = num(car['current_value'])
+        value = round(body.value, 2)
+        if not last or last <= 0:
+            return JSONResponse({'error': 'the vehicle has no value yet; enter the first one in the app'}, status_code=422)
+        move = abs(value - last) / last
+        if move > VEHICLE_VALUE_MAX_MOVE:
+            return JSONResponse({'error': f'{value:.0f} is {move * 100:.0f}% from the last value {last:.0f}; '
+                                          f'more than {VEHICLE_VALUE_MAX_MOVE * 100:.0f}% must be entered in the app'},
+                                status_code=422)
+        set_value(cur, account_id, today(), value, 'manual')
+    return {'id': account_id, 'day': today().isoformat(), 'value': value, 'previous': last}
 
 # ── Accounts ─────────────────────────────────────────────────────────────────────
 def _own_account(cur, user_id, account_id):

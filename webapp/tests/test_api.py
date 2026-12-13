@@ -617,6 +617,83 @@ class Api(unittest.TestCase):
         self.post(f'/api/accounts/{aid}', {'closed_on': '2026-07-15'}, method='PATCH')
         self.assertEqual(self.home('GET', '/api/watch-values')['watches'], [])
 
+    # ── Vehicle values (monthly routine) ────────────────────────────────────
+    def test_vehicle_values_are_off_unless_turned_on(self):
+        self.post('/api/accounts', {'name': 'X3', 'category': 'Vehicles', 'value': 30000})
+        self.summary_on()
+        app.HOME_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'HOME_VALUES_WRITE', False)
+        # Home values being on does not open vehicle values.
+        self.home('GET', '/api/vehicle-values', status=404)
+        self.home('POST', '/api/vehicle-values/1', {'value': 29000}, status=404)
+        app.VEHICLE_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'VEHICLE_VALUES_WRITE', False)
+        self.home('GET', '/api/vehicle-values', token='x' * 30, status=404)
+        self.assertEqual(len(self.home('GET', '/api/vehicle-values')['vehicles']), 1)
+        self.home('POST', '/api/vehicle-values/1', {'value': 29000}, status=403, header=False)
+
+    def test_vehicle_values_list_and_record_within_bounds(self):
+        car = self.post('/api/accounts', {'name': 'BMW', 'category': 'Vehicles', 'value': 30000, 'value_day': '2026-05-01',
+                                          'notes': 'Vehicle: 2022 BMW X3 xDrive30i, M Sport\nMileage: 20,000 on 2025-12-15, 10000 a year\n'
+                                                   'Condition: Good\nZIP: 10001'})['id']
+        bare = self.post('/api/accounts', {'name': '2019 Honda Civic LX', 'category': 'Vehicles', 'value': 12000})['id']
+        self.post('/api/accounts', {'name': 'Car loan', 'category': 'Vehicles', 'kind': 'liability', 'value': 9000})
+        house = self.post('/api/accounts', {'name': '1 Main St', 'category': 'Real estate', 'value': 500000})['id']
+        self.summary_on()
+        app.VEHICLE_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'VEHICLE_VALUES_WRITE', False)
+
+        listed = self.home('GET', '/api/vehicle-values')
+        self.assertEqual([listed['asOf'], listed['maxMovePct']], ['2026-06-15', 15])
+        by_id = {v['id']: v for v in listed['vehicles']}
+        self.assertEqual(set(by_id), {car, bare})
+        self.assertEqual(by_id[car], {
+            'id': car, 'name': 'BMW', 'vehicle': '2022 BMW X3 xDrive30i, M Sport',
+            'mileage': {'miles': 20000, 'asOf': '2025-12-15', 'perYear': 10000, 'estimatedToday': 25000},
+            'condition': 'Good', 'zip': '10001', 'value': 30000, 'lastValued': '2026-05-01'})
+        self.assertEqual([by_id[bare]['vehicle'], by_id[bare]['mileage'], by_id[bare]['zip']], ['2019 Honda Civic LX', None, None])
+
+        self.assertEqual(self.home('POST', f'/api/vehicle-values/{car}', {'value': 28500}),
+                         {'id': car, 'day': '2026-06-15', 'value': 28500.0, 'previous': 30000})
+        # More than 15% is refused, and so is anything that is not a vehicle asset.
+        self.assertIn('must be entered in the app', self.home('POST', f'/api/vehicle-values/{car}', {'value': 24000}, status=422)['error'])
+        self.home('POST', f'/api/vehicle-values/{house}', {'value': 500000}, status=404)
+        self.home('POST', '/api/vehicle-values/99999', {'value': 5}, status=404)
+        self.assertEqual(next(v for v in self.home('GET', '/api/vehicle-values')['vehicles'] if v['id'] == car)['value'], 28500)
+
+    def test_vehicle_mileage_parsing(self):
+        on = app.date(2026, 6, 15)
+        self.assertIsNone(app._vehicle_mileage(None, on))
+        self.assertIsNone(app._vehicle_mileage('about thirty thousand', on))
+        self.assertEqual(app._vehicle_mileage('31,250 miles', on),
+                         {'miles': 31250, 'asOf': None, 'perYear': None, 'estimatedToday': 31250})
+        self.assertEqual(app._vehicle_mileage('31250 mi on 2026-06-01, 12,000 miles per year', on)['estimatedToday'], 31700)
+        self.assertEqual(app._vehicle_mileage('31250 on 2026-02-30, 12000/yr', on)['asOf'], None)
+
+    def test_watch_accounts_described_in_notes(self):
+        sub = self.post('/api/accounts', {'name': 'Submariner', 'category': 'Other', 'value': 14000,
+                                          'value_day': '2026-06-01', 'notes': 'Rolex Submariner No-Date 124060'})['id']
+        tank = self.post('/api/accounts', {'name': "Wife's Tank", 'category': 'Collectibles', 'value': 3250,
+                                           'notes': 'Cartier Tank Francaise small steel W51008Q3'})['id']
+        self.post('/api/accounts', {'name': 'Rolex shares', 'category': 'Taxable', 'value': 100})
+        self.post('/api/accounts', {'name': 'Painting', 'category': 'Collectibles', 'value': 5000})
+        self.summary_on()
+        app.WATCH_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'WATCH_VALUES_WRITE', False)
+        listed = self.home('GET', '/api/watch-values')
+        self.assertEqual(listed['watches'], [])
+        self.assertEqual([(a['id'], a['notes'], a['value'], a['lastValued']) for a in listed['accounts']], [
+            (sub, 'Rolex Submariner No-Date 124060', 14000, '2026-06-01'),
+            (tank, 'Cartier Tank Francaise small steel W51008Q3', 3250, '2026-06-15')])
+        self.assertEqual(self.home('POST', f'/api/watch-values/accounts/{sub}', {'value': 14350}),
+                         {'id': sub, 'day': '2026-06-15', 'value': 14350, 'previous': 14000})
+        self.assertIn('must be entered in the app',
+                      self.home('POST', f'/api/watch-values/accounts/{tank}', {'value': 5000}, status=422)['error'])
+        painting = [a for a in self.get('/api/accounts')['accounts'] if a['name'] == 'Painting'][0]['id']
+        self.home('POST', f'/api/watch-values/accounts/{painting}', {'value': 5100}, status=404)
+        app.WATCH_VALUES_WRITE = False
+        self.home('POST', f'/api/watch-values/accounts/{sub}', {'value': 14400}, status=404)
+
     # ── CellarTracker ───────────────────────────────────────────────────────
     def cellar_on(self, result=None, error=None):
         calls = []
