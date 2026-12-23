@@ -23,6 +23,17 @@ webapp/
 deploy/             provision.sql and RUNBOOK.md for the host
 ```
 
+## Page styles
+
+- Colors are CSS tokens on `:root` (light and dark). The navy `.hero` panel, one
+  per page, holds the headline number and its chart; it is dark in both schemes
+  and redefines the tokens, so chart code inside it must read them with
+  `css(name, el)`.
+- Below 700px the nav is a bottom tab bar, `.wide` table cells are hidden and
+  `.narrow` lines inside the remaining cells replace them. Give any new table
+  both.
+- Rankings use `barList()` (HTML with written values); Chart.js is for history.
+
 ## Data model
 
 - `account_values(account_id, day, value)` is the history. Values carry

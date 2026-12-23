@@ -2,128 +2,232 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141a26" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='8' fill='%23101c36'/%3E%3Cpath d='M6 19l5-5 4 3 7-8' fill='none' stroke='%237db8ff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <title>Portfolio</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
+/* Two surfaces: quiet cards on a cool page, and one navy panel per page (.hero)
+   that holds the headline number and its chart. The panel is dark in both color
+   schemes, so it carries its own tokens; css(name, el) reads the nearest ones. */
 :root {
   color-scheme: light;
-  --page: #f9f9f9; --surface: #ffffff; --surface-2: #f3f3f3;
-  --ink: #191919; --ink-2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
-  --border: rgba(11,11,11,0.10); --accent: #257de0;
-  --up: #006c10; --down: #dc3c3d;
+  --page: #f3f5f9; --surface: #ffffff; --surface-2: #edf0f5; --hover: #f6f8fb;
+  --ink: #131a29; --ink-2: #5a6478; --grid: #e6e9f0; --axis: #bcc4d2;
+  --border: #e0e4ec; --accent: #1f6fcf; --accent-soft: #e6effb;
+  --up: #0b6e2c; --down: #c93033; --warn: #fbb315;
   --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
-  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --s-other: #9c9c9c;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --s-other: #97a0b0;
+  --hero: #101c36; --hero-border: transparent;
+  --r: 14px; --gap: 16px; --pad: 20px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --page: #0b0b0b; --surface: #191919; --surface-2: #222222;
-    --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
-    --border: rgba(255,255,255,0.10); --accent: #338ced;
-    --up: #53c556; --down: #eb6263;
+    --page: #0b0f17; --surface: #141a26; --surface-2: #1f2735; --hover: #192130;
+    --ink: #eceff5; --ink-2: #98a3b7; --grid: #232c3b; --axis: #3d4960;
+    --border: #212a39; --accent: #62a8f5; --accent-soft: #1b2c47;
+    --up: #5bcb7c; --down: #f2797a;
     --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
-    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-other: #6b6b6b;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-other: #6c778b;
+    --hero: #15233f; --hero-border: #22345a;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink);
+body { margin: 0; background: var(--page); color: var(--ink); -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Header and navigation: tabs on top, a tab bar at the bottom on phones */
 header { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); }
-.bar { max-width: 1280px; margin: 0 auto; display: flex; align-items: center; gap: 24px; padding: 0 20px; height: 56px; }
-.brand { font-weight: 700; font-size: 16px; }
-nav { display: flex; gap: 4px; overflow-x: auto; }
-nav a { color: var(--ink-2); padding: 8px 12px; border-radius: 8px; white-space: nowrap; }
-nav a.on { color: var(--ink); background: var(--surface-2); font-weight: 600; }
+.bar { max-width: 1240px; margin: 0 auto; display: flex; align-items: center; gap: 28px; padding: 0 24px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -0.01em; color: var(--ink); }
+.brand:hover { text-decoration: none; }
+.brand svg { display: block; }
+@media (prefers-color-scheme: dark) { .brand rect { fill: #233a68; } }
+nav { display: flex; gap: 2px; align-self: stretch; }
+nav a { position: relative; display: flex; align-items: center; color: var(--ink-2); padding: 0 12px; white-space: nowrap; font-weight: 500; }
 nav a:hover { text-decoration: none; color: var(--ink); }
+nav a.on { color: var(--ink); font-weight: 600; }
+nav a.on::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; background: var(--accent); }
+nav svg { display: none; }
 .spacer { flex: 1; }
-main { max-width: 1280px; margin: 0 auto; padding: 24px 20px 64px; }
-h1 { font-size: 22px; margin: 0 0 4px; }
-h2 { font-size: 15px; margin: 0 0 12px; }
+main { max-width: 1240px; margin: 0 auto; padding: 24px 24px 72px; }
+h1 { font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; margin: 0 0 4px; text-wrap: balance; }
+h2 { font-size: 15px; font-weight: 650; letter-spacing: -0.005em; margin: 0 0 12px; }
 .sub { color: var(--ink-2); }
-.grid { display: grid; gap: 16px; }
+
+/* Layout */
+.stack { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
+.grid { display: grid; gap: var(--gap); }
 .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.g3 { grid-template-columns: 2fr 1fr; }
-.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-@media (max-width: 900px) { .g2, .g3 { grid-template-columns: minmax(0, 1fr); } .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { #who { display: none; } .hero .big { font-size: 32px; } .bar { gap: 12px; } }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; min-width: 0; }
-.card-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: var(--pad); min-width: 0; }
+.card-head { display: flex; align-items: center; gap: 8px 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .card-head h2 { margin: 0; }
-.chart { position: relative; height: 300px; }
-.chart.tall { height: 380px; }
-.chart.short { height: 220px; }
-.hero { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; margin-bottom: 20px; }
+.chart { position: relative; height: 280px; }
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.page-head { display: flex; gap: 12px 8px; align-items: flex-end; flex-wrap: wrap; }
+.page-head > :first-child { min-width: 0; margin-right: auto; }
+
+/* The navy panel */
+.hero { color-scheme: dark; background: var(--hero); color: var(--ink); border: 1px solid var(--hero-border); border-radius: 18px; padding: 24px 26px 0; min-width: 0; overflow: hidden;
+  --surface: #22345a; --surface-2: #1b2b4d; --hover: #1b2b4d;
+  --ink: #f4f7fc; --ink-2: #a5b3cf; --axis: #4a5f8c; --border: #2b3e68; --accent: #7db8ff;
+  --up: #6fdc93; --down: #ff9a98;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-other: #76849f; --line: #7db8ff;
+  --grid: #20304f; }
+.hero .seg button.on { background: #35497a; }
+.hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px 24px; flex-wrap: wrap; margin-bottom: 14px; }
 .hero .label { color: var(--ink-2); font-size: 13px; }
-.hero .big { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
-.chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.chip { background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 13px; }
-.chip b { font-weight: 600; color: var(--ink-2); margin-right: 4px; }
-.tile .label { color: var(--ink-2); font-size: 13px; }
-.tile .value { font-size: 22px; font-weight: 650; margin-top: 2px; }
-.tile .note { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.hero .big { font-size: 46px; font-weight: 650; letter-spacing: -0.035em; line-height: 1.12; font-variant-numeric: tabular-nums; }
+.hero .toolbar { justify-content: flex-end; }
+.hero .chart { height: 270px; margin-bottom: 18px; }
+.hero .chart.tall { height: 340px; }
+.hero .legend { margin: -4px 0 20px; }
+.strip { display: flex; margin: 0 -26px; border-top: 1px solid var(--border); }
+.strip > div { flex: 1; min-width: 0; padding: 13px 8px 15px 26px; }
+.strip > div + div { border-left: 1px solid var(--border); padding-left: 20px; }
+.strip .label { font-size: 12px; }
+.strip .value { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.strip .note { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* Figures */
 .up { color: var(--up); } .down { color: var(--down); }
-.seg { display: inline-flex; background: var(--surface-2); border-radius: 8px; padding: 2px; }
-.seg button { border: 0; background: none; color: var(--ink-2); padding: 5px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
-.seg button.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
-select, input, textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border);
-  border-radius: 8px; padding: 6px 8px; }
-.btn { font: inherit; border: 1px solid var(--border); background: var(--surface); color: var(--ink); padding: 6px 12px;
-  border-radius: 8px; cursor: pointer; white-space: nowrap; }
-.btn:hover { background: var(--surface-2); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.arr { font-size: .72em; vertical-align: .12em; }
+.fig .label { color: var(--ink-2); font-size: 13px; }
+.fig .value { font-size: 20px; font-weight: 650; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
+.fig .note { font-size: 12px; color: var(--ink-2); }
+.figs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; border-top: 1px solid var(--grid); margin-top: 18px; padding-top: 16px; }
+.figs.four { grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--border); margin: 0; padding: var(--pad); }
+[hidden] { display: none !important; }
+
+/* Controls */
+.seg { display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; background: var(--surface-2); border-radius: 9px; padding: 3px; }
+.seg button { border: 0; background: none; color: var(--ink-2); padding: 5px 11px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 13px; white-space: nowrap; }
+.seg button:hover { color: var(--ink); }
+.seg button.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(10,20,45,.14); }
+select, input, textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; }
+.btn { display: inline-block; font: inherit; font-weight: 500; border: 1px solid var(--border); background: var(--surface); color: var(--ink); padding: 7px 14px; border-radius: 9px; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--surface-2); text-decoration: none; }
+.btn.primary { background: #1f6fcf; border-color: #1f6fcf; color: #fff; }
+.btn.primary:hover { background: #195fb3; }
 .btn.danger { color: var(--down); }
+.btn.small { padding: 4px 10px; }
 .btn:disabled { opacity: .5; cursor: default; }
+
+/* Tables. Below 700px, .wide cells go and .narrow lines appear in their place. */
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th { text-align: left; color: var(--ink-2); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
-td { padding: 8px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+th { text-align: left; color: var(--ink-2); font-weight: 500; font-size: 12px; padding: 0 10px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+td { padding: 11px 10px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+th:first-child, td:first-child { padding-left: 0; } th:last-child, td:last-child { padding-right: 0; }
+tbody:last-child tr:last-child td { border-bottom: 0; padding-bottom: 0; }
 th.n, td.n { text-align: right; white-space: nowrap; }
+td.v { font-weight: 600; }
+td.v .narrow { font-weight: 400; }
 .nowrap { white-space: nowrap; }
 tr.click { cursor: pointer; }
-tr.click:hover td { background: var(--surface-2); }
+tr.click:hover td { background: var(--hover); }
+tr.group td { padding-top: 26px; padding-bottom: 8px; font-weight: 650; }
+tbody:first-of-type tr.group td { padding-top: 16px; }
 .scroll { overflow-x: auto; }
+.narrow { display: none; }
 .muted { color: var(--ink-2); }
 .small { font-size: 12px; }
-.tick { font-weight: 600; }
-.pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
-.pill.warn { background: #fbb31533; color: var(--ink); }
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink-2); margin-top: 10px; }
-.alloc-row { display: grid; grid-template-columns: 1fr auto 52px; gap: 4px 10px; align-items: center; padding: 6px 0; }
-.alloc-row .track { grid-column: 1 / -1; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
-.alloc-row .fill { height: 100%; border-radius: 0 4px 4px 0; }
-.weight { display: inline-block; height: 6px; background: var(--accent); border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 6px; }
-.banner { background: #fbb31522; border: 1px solid #fbb31566; border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
-.empty { text-align: center; padding: 48px 16px; color: var(--ink-2); }
-.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
-.group-title { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); display: flex; justify-content: space-between; }
-dialog { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--ink); padding: 20px; width: min(440px, 92vw); }
-dialog::backdrop { background: rgba(0,0,0,.35); }
-dialog h2 { margin-bottom: 14px; }
-.form { display: grid; gap: 10px; }
-.form label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
-.form .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--page);
-  padding: 10px 16px; border-radius: 10px; z-index: 100; max-width: 90vw; }
-.back { display: inline-block; margin-bottom: 10px; color: var(--ink-2); }
+.tick { font-weight: 650; }
+.pill { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); white-space: nowrap; }
+.pill.ok { color: var(--up); }
+.pill.warn { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--ink); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 7px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--ink-2); margin-top: 12px; }
+
+/* Ranked values: name, bar, value, share */
+.mix { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; margin: 2px 0 14px; }
+.mix span { min-width: 3px; }
+.bars { display: grid; grid-template-columns: minmax(0, auto) minmax(40px, 1fr) auto auto; gap: 0 14px; font-variant-numeric: tabular-nums; }
+.bars > div { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; padding: 7px 0; }
+.bars.plain { grid-template-columns: minmax(0, auto) minmax(40px, 1fr) auto; }
+.bars .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.bars .val { text-align: right; font-weight: 600; }
+.bars .pct { text-align: right; color: var(--ink-2); font-size: 12px; }
+.bars .fill { height: 8px; min-width: 3px; border-radius: 0 4px 4px 0; }
+.weight { display: inline-block; height: 6px; background: var(--s1); border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 8px; }
+
+.banner { background: color-mix(in srgb, var(--warn) 13%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: var(--r); padding: 12px 16px; }
+.empty { text-align: center; padding: 56px 16px; color: var(--ink-2); }
+.empty h1 { color: var(--ink); }
+dialog { border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--ink); padding: 24px; width: min(460px, 94vw); box-shadow: 0 24px 60px rgba(8,16,36,.28); }
+dialog::backdrop { background: rgba(8,14,28,.5); }
+dialog h2 { font-size: 18px; margin-bottom: 6px; }
+.form { display: grid; gap: 12px; }
+.form label { display: grid; gap: 5px; font-size: 13px; color: var(--ink-2); min-width: 0; }
+.form input, .form select, .form textarea { width: 100%; min-width: 0; }
+.form .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--page);
+  padding: 11px 18px; border-radius: 11px; z-index: 100; max-width: 90vw; }
+.back { display: inline-block; margin-bottom: 8px; color: var(--ink-2); }
 svg.spark { display: block; }
-.table-toggle { margin-left: auto; }
+
+@media (max-width: 960px) {
+  .g2 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  :root { --gap: 12px; --pad: 16px; }
+  .bar { height: 48px; padding: 0 16px; }
+  main { padding: 12px 12px calc(84px + env(safe-area-inset-bottom)); }
+  .page-head { padding: 6px 4px 2px; }
+  .page-head > :first-child { flex-basis: 100%; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; gap: 0; background: var(--surface); border-top: 1px solid var(--border); padding: 0 4px env(safe-area-inset-bottom); }
+  nav a, nav a.on { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 3px; height: 56px; padding: 0; font-size: 10px; font-weight: 500; }
+  nav a.on { color: var(--accent); }
+  nav a.on::after { display: none; }
+  nav svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .wide { display: none; }
+  th, td { padding-left: 0; padding-right: 0; }
+  th.n, td.n, .spark-cell { padding-left: 10px; }
+  .narrow { display: block; }
+  .hero { padding: 18px 16px 0; border-radius: 16px; }
+  .hero .big { font-size: 38px; }
+  .hero-top > .toolbar { width: 100%; justify-content: flex-start; }
+  .hero .chart, .hero .chart.tall { height: 220px; margin-bottom: 14px; }
+  .chart { height: 230px; }
+  .seg.fit { display: flex; width: 100%; }
+  .seg.fit button { flex: 1; padding: 5px 0; }
+  .strip { margin: 0 -16px; }
+  .strip > div, .strip > div + div { padding: 10px 4px 12px; text-align: center; }
+  .strip .value { font-size: 13px; }
+  .strip .note { font-size: 11px; }
+  .strip.two { flex-wrap: wrap; }
+  .strip.two > div { flex: 0 0 50%; text-align: left; padding-left: 16px; }
+  .strip.two > div:nth-child(odd) { border-left: 0; }
+  .strip.two > div:nth-child(n+3) { border-top: 1px solid var(--border); }
+  .strip.two .value { font-size: 16px; }
+  .figs.four { grid-template-columns: 1fr 1fr; }
+  .fig .value { font-size: 18px; }
+  .bars .name { max-width: 130px; }
+  select, input, textarea { font-size: 16px; }
+  #f-q { flex: 1 1 100%; }
+  .row-actions { white-space: normal !important; }
+  .row-actions .btn { margin: 2px 0; }
+  .toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
+}
 </style>
 </head>
 <body>
 <header>
   <div class="bar">
-    <div class="brand">Portfolio</div>
+    <a class="brand" href="#/"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#101c36"/><path d="M6 19l5-5 4 3 7-8" fill="none" stroke="#7db8ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Portfolio</a>
     <nav id="nav">
-      <a href="#/" data-v="overview">Portfolio</a>
-      <a href="#/networth" data-v="networth">Net worth</a>
-      <a href="#/accounts" data-v="accounts">Accounts</a>
-      <a href="#/assets" data-v="assets">Assets</a>
-      <a href="#/activity" data-v="activity">Activity</a>
-      <a href="#/connections" data-v="connections">Connections</a>
+      <a href="#/" data-v="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>Overview</a>
+      <a href="#/networth" data-v="networth"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg>Net worth</a>
+      <a href="#/accounts" data-v="accounts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-5 9 5z"/><path d="M5 9v9M10 9v9M14 9v9M19 9v9M3 20h18"/></svg>Accounts</a>
+      <a href="#/assets" data-v="assets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M16 3.5A9 9 0 0 1 20.500 8H16z"/></svg>Assets</a>
+      <a href="#/activity" data-v="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg>Activity</a>
+      <a href="#/connections" data-v="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500"/><path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"/></svg>Connections</a>
     </nav>
     <div class="spacer"></div>
     <span id="who" class="small muted"></span>
@@ -137,10 +241,11 @@ svg.spark { display: block; }
 // ── Basics ────────────────────────────────────────────────────────────────────
 const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const css = (name, el = document.documentElement) => getComputedStyle(el).getPropertyValue(name).trim();
 const SERIES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
 const CLASS_ORDER = ['Stocks', 'Funds', 'Bonds', 'Cash', 'Crypto', 'Options', 'Real estate', 'Private', 'Other'];
-const classColor = c => c === 'Other' || CLASS_ORDER.indexOf(c) < 0 ? css('--s-other') : css(SERIES[CLASS_ORDER.indexOf(c)]);
+const classColor = (c, el) => c === 'Other' || CLASS_ORDER.indexOf(c) < 0 ? css('--s-other', el) : css(SERIES[CLASS_ORDER.indexOf(c)], el);
+const isNarrow = () => matchMedia('(max-width: 700px)').matches;
 let ME = null;
 
 async function api(path, opts = {}) {
@@ -174,10 +279,13 @@ const fmtQty = v => v == null ? '—' : Number(v).toLocaleString('en-US', {maxim
 function delta(v, pct, money = true) {
   if (v == null) return '<span class="muted">—</span>';
   const cls = v > 0 ? 'up' : v < 0 ? 'down' : 'muted';
-  const arrow = v > 0 ? '▲' : v < 0 ? '▼' : '';
+  const arrow = v ? `<span class="arr">${v > 0 ? '▲' : '▼'}</span>` : '';
   const amount = money ? fmtMoney(Math.abs(v)) : Math.abs(v).toFixed(2);
   return `<span class="${cls}">${arrow} ${amount}${pct != null ? ` (${fmtPct(pct)})` : ''}</span>`;
 }
+// Cash in or out: a sign, and green only for money coming in.
+const cashFlow = v => `<span class="${v > 0 ? 'up' : ''}">${v > 0 ? '+' : ''}${fmtMoney(v)}</span>`;
+const pctNote = (v, base) => v != null && base ? `<div class="note">${fmtPct(v / Math.abs(base) * 100)}</div>` : '';
 const fmtDate = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) : '—';
 function periodLabel(p, g) {
   if (g === 'monthly') { const [y, m] = p.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('en-US', {month: 'short', year: 'numeric'}); }
@@ -194,8 +302,19 @@ const crosshair = {
     const a = chart.tooltip?.getActiveElements?.();
     if (!a || !a.length || chart.config.type !== 'line') return;
     const x = a[0].element.x, {top, bottom} = chart.chartArea, ctx = chart.ctx;
-    ctx.save(); ctx.strokeStyle = css('--axis'); ctx.lineWidth = 1;
+    ctx.save(); ctx.strokeStyle = css('--axis', chart.canvas); ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.restore();
+  }
+};
+// Marks where a single line ends: the current value.
+const endDot = {
+  id: 'endDot',
+  afterDatasetsDraw(chart) {
+    const pts = chart.getDatasetMeta(0).data, p = pts[pts.length - 1];
+    if (chart.data.datasets.length !== 1 || !p || chart.data.datasets[0].stepped) return;
+    const ctx = chart.ctx;
+    ctx.save(); ctx.fillStyle = chart.data.datasets[0].color; ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill();
+    ctx.strokeStyle = css(chart.canvas.closest('.hero') ? '--hero' : '--surface', chart.canvas); ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
   }
 };
 const isoDay = /^\d{4}-\d{2}-\d{2}$/;
@@ -204,42 +323,48 @@ function shortDate(iso, span) {
   return span > 200 ? d.toLocaleDateString('en-US', {month: 'short', year: '2-digit'}).replace(' ', " '")
                     : d.toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
 }
-function baseOptions({money = true, stacked = false, legend = false, xTicks = 8} = {}) {
-  const ink2 = css('--ink-2'), grid = css('--grid');
+function baseOptions(el, {money = true, stacked = false, legend = false} = {}) {
+  const tok = name => css(name, el), ink2 = tok('--ink-2'), grid = tok('--grid');
+  const xTicks = el.parentElement.clientWidth < 480 ? 4 : 8;
   return {
-    responsive: true, maintainAspectRatio: false, animation: false,
+    responsive: true, layout: {padding: {right: 6, top: 6}}, maintainAspectRatio: false, animation: false,
     interaction: {mode: 'index', intersect: false},
     plugins: {
       legend: {display: legend, position: 'bottom', labels: {color: ink2, boxWidth: 10, boxHeight: 10, useBorderRadius: true, borderRadius: 3}},
-      tooltip: {backgroundColor: css('--surface'), titleColor: css('--ink'), bodyColor: css('--ink'), borderColor: css('--border'),
+      tooltip: {backgroundColor: tok('--surface'), titleColor: tok('--ink'), bodyColor: tok('--ink'), borderColor: tok('--border'),
         borderWidth: 1, padding: 10, boxPadding: 4, usePointStyle: true,
         callbacks: {title: items => items.length && isoDay.test(items[0].label) ? fmtDate(items[0].label) : items[0]?.label, label: c => ` ${c.dataset.label ? c.dataset.label + ': ' : ''}${money ? fmtMoney(c.parsed.y) : c.parsed.y}`}},
     },
     scales: {
-      x: {stacked, grid: {display: false}, border: {color: css('--axis')}, ticks: {color: ink2, maxTicksLimit: xTicks, maxRotation: 0, autoSkip: true,
+      x: {stacked, grid: {display: false}, border: {color: tok('--axis')}, ticks: {color: ink2, maxTicksLimit: xTicks, maxRotation: 0, autoSkip: true,
           callback: function (v) { const l = this.getLabelForValue(v); return isoDay.test(l) ? shortDate(l, this.chart.data.labels.length) : l; }}},
-      y: {stacked, grid: {color: grid}, border: {display: false}, ticks: {color: ink2, callback: v => money ? fmtCompact(v) : v, maxTicksLimit: 6}},
+      y: {stacked, grid: {color: grid}, border: {display: false}, beginAtZero: stacked, ticks: {color: ink2, callback: v => money ? fmtCompact(v).replace(/\.0+(?=[KM])/, '') : v, maxTicksLimit: 5, padding: 8}},
     },
   };
 }
 function lineChart(id, labels, datasets, opts = {}) {
   const el = document.getElementById(id); if (!el) return;
-  const o = baseOptions(opts);
+  const o = baseOptions(el, opts);
   const many = labels.length > 60;
-  charts[id] = new Chart(el, {type: 'line', plugins: [crosshair], options: o, data: {labels, datasets: datasets.map(d => ({
-    borderWidth: 2, pointRadius: many ? 0 : 3, pointHoverRadius: 5, tension: 0, pointBackgroundColor: d.color, borderColor: d.color,
-    backgroundColor: d.fill ? hexA(d.color, opts.stacked ? 0.85 : 0.12) : d.color, fill: d.fill ? (opts.stacked ? true : 'origin') : false,
+  charts[id] = new Chart(el, {type: 'line', plugins: [crosshair, endDot], options: o, data: {labels, datasets: datasets.map(d => ({
+    borderWidth: 2, borderJoinStyle: 'round', pointRadius: many ? 0 : 3, pointHoverRadius: 5, tension: 0, pointBackgroundColor: d.color, borderColor: d.color,
+    backgroundColor: d.fill ? (opts.stacked ? d.color : fade(d.color)) : d.color, fill: d.fill ? (opts.stacked ? true : 'start') : false,
     ...d})) }});
 }
 function barChart(id, labels, datasets, opts = {}) {
   const el = document.getElementById(id); if (!el) return;
-  const o = baseOptions(opts);
-  if (opts.horizontal) { o.indexAxis = 'y'; [o.scales.x, o.scales.y] = [o.scales.y, o.scales.x];
-    o.scales.x.ticks.callback = v => fmtCompact(v); o.scales.y.ticks.callback = function (v) { return this.getLabelForValue(v); }; o.scales.y.ticks.autoSkip = false; }
+  const o = baseOptions(el, opts);
   charts[id] = new Chart(el, {type: 'bar', options: o, data: {labels, datasets: datasets.map(d => ({
     borderRadius: opts.stacked ? 0 : 4, borderSkipped: 'start', borderWidth: opts.stacked ? {top: 2} : 0,
-    borderColor: css('--surface'), maxBarThickness: 36, backgroundColor: d.color, ...d})) }});
+    borderColor: css(el.closest('.hero') ? '--hero' : '--surface', el), maxBarThickness: 32, backgroundColor: d.color, ...d})) }});
 }
+// The area under a single line: tinted at the line, clear at the axis.
+const fade = color => ({chart}) => {
+  if (!chart.chartArea) return hexA(color, 0.1);
+  const g = chart.ctx.createLinearGradient(0, chart.chartArea.top, 0, chart.chartArea.bottom);
+  g.addColorStop(0, hexA(color, 0.3)); g.addColorStop(1, hexA(color, 0));
+  return g;
+};
 function hexA(hex, a) {
   const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
   return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
@@ -258,16 +383,24 @@ function foldSeries(series, max = 8) {
   const other = rest[0].values.map((_, i) => rest.reduce((s, r) => s + r.values[i], 0));
   return [...keep, {key: 'Other', name: `Other (${rest.length})`, values: other, other: true}];
 }
-function seriesColor(s, i, group) {
-  if (group === 'asset_class') return classColor(s.key);
-  if (s.other) return css('--s-other');
-  return css(SERIES[i % 8]);
+function seriesColor(s, i, group, el) {
+  if (group === 'asset_class') return classColor(s.key, el);
+  if (s.other) return css('--s-other', el);
+  return css(SERIES[i % 8], el);
 }
 function legendHtml(items) {
   return `<div class="legend">${items.map(i => `<span><span class="dot" style="background:${i.color}"></span>${esc(i.name)}</span>`).join('')}</div>`;
 }
-function seg(name, options, current) {
-  return `<div class="seg" data-seg="${name}">${options.map(([v, l]) => `<button data-v="${v}" class="${v === current ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+// Ranked bars with their values written out. `total` adds each row's share.
+function barList(items, total = null) {
+  const max = Math.max(...items.map(i => Math.abs(i.value)), 1);
+  return `<div class="bars${total ? '' : ' plain'}">${items.map(i => `<div><span class="name">${i.dot ? `<span class="dot" style="background:${i.color}"></span>` : ''}${esc(i.name)}</span>
+    <span><span class="fill" style="display:block;width:${(Math.abs(i.value) / max * 100).toFixed(1)}%;background:${i.color || 'var(--s1)'}"></span></span>
+    <span class="val">${fmtMoney(i.value)}</span>${total ? `<span class="pct">${(i.value / total * 100).toFixed(1)}%</span>` : ''}</div>`).join('')}</div>`;
+}
+const mixBar = items => `<div class="mix" aria-hidden="true">${items.filter(i => i.value > 0).map(i => `<span style="flex:${i.value};background:${i.color}"></span>`).join('')}</div>`;
+function seg(name, options, current, fit = false) {
+  return `<div class="seg${fit ? ' fit' : ''}" data-seg="${name}">${options.map(([v, l]) => `<button data-v="${v}" class="${v === current ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 }
 function bindSeg(root, name, fn) {
   root.querySelectorAll(`[data-seg="${name}"] button`).forEach(b => b.onclick = () => fn(b.dataset.v));
@@ -313,6 +446,7 @@ window.addEventListener('hashchange', route);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', route);
 
 // ── Portfolio overview ────────────────────────────────────────────────────────
+const sumValues = list => list.reduce((t, x) => t + x.value, 0);
 async function viewOverview(main) {
   const [s, nw] = await Promise.all([api('/api/summary'), api(`/api/networth?granularity=daily&range=${state.overview.range}`)]);
   if (!nw.points.length) {
@@ -321,58 +455,50 @@ async function viewOverview(main) {
     return;
   }
   const ch = s.changes;
-  const chip = (k) => ch[k] ? `<span class="chip"><b>${k}</b>${delta(ch[k].change, ch[k].pct)}</span>` : '';
+  const moved = k => ch[k] ? `<div><div class="label">${k}</div><div class="value ${ch[k].change > 0 ? 'up' : ch[k].change < 0 ? 'down' : ''}">${fmtPct(ch[k].pct)}</div>
+    <div class="note"><span class="wide">${ch[k].change > 0 ? '+' : ''}${fmtMoney(ch[k].change)}</span><span class="narrow">${ch[k].change > 0 ? '+' : ''}${fmtCompact(ch[k].change)}</span></div></div>` : '';
   const alloc = s.allocation.asset_class, allocTotal = alloc.reduce((a, b) => a + b.value, 0);
-  main.innerHTML = `
+  const mix = alloc.map(a => ({...a, color: classColor(a.name), dot: true}));
+  const cat = s.allocation.category.filter(x => x.value > 0), inst = s.allocation.institution.filter(x => x.value > 0);
+  main.innerHTML = `<div class="stack">
     ${s.problems.length ? `<div class="banner">⚠ ${s.problems.map(p => `${esc(p.institution_name || 'A connection')} needs attention (${esc(p.error_code || p.status)})`).join('; ')} — <a href="#/connections">fix in Connections</a></div>` : ''}
-    <div class="hero">
-      <div><div class="label">Net worth · ${fmtDate(s.as_of)}</div><div class="big">${fmtMoney(s.net_worth)}</div></div>
-      <div class="chips">${['1D', '1W', '1M', 'YTD', '1Y'].map(chip).join('')}</div>
-    </div>
-    <div class="grid g4" style="margin-bottom:16px">
-      <div class="card tile"><div class="label">Assets</div><div class="value">${fmtMoney(s.assets)}</div></div>
-      <div class="card tile"><div class="label">Liabilities</div><div class="value">${fmtMoney(s.liabilities)}</div></div>
-      <div class="card tile"><div class="label">Invested (holdings)</div><div class="value">${fmtMoney(s.invested)}</div></div>
-      <div class="card tile"><div class="label">Unrealized gain</div><div class="value">${delta(s.unrealized.gain, s.unrealized.pct)}</div>
-        <div class="note">on ${fmtMoney(s.unrealized.covered_value)} with cost basis</div></div>
-    </div>
-    <div class="grid g3" style="margin-bottom:16px">
-      <div class="card">
-        <div class="card-head"><h2>Net worth</h2><div class="spacer"></div>${seg('ovr', RANGES, state.overview.range)}</div>
-        <div class="chart"><canvas id="c-ov-nw" aria-label="Net worth over time" role="img"></canvas></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h2>Allocation</h2><span class="sub small">by asset class</span></div>
-        ${alloc.map(a => `<div class="alloc-row"><span><span class="dot" style="background:${classColor(a.name)}"></span>${esc(a.name)}</span>
-          <span class="n" style="text-align:right">${fmtMoney(a.value)}</span><span class="muted small" style="text-align:right">${(a.value / allocTotal * 100).toFixed(1)}%</span>
-          <div class="track"><div class="fill" style="width:${(a.value / alloc[0].value * 100).toFixed(1)}%;background:${classColor(a.name)}"></div></div></div>`).join('')}
-      </div>
-    </div>
-    <div class="grid g2" style="margin-bottom:16px">
-      <div class="card"><div class="card-head"><h2>By account type</h2></div><div class="chart short"><canvas id="c-ov-cat"></canvas></div></div>
-      <div class="card"><div class="card-head"><h2>By institution</h2></div><div class="chart short"><canvas id="c-ov-inst"></canvas></div></div>
+    <section class="hero">
+      <div class="hero-top"><div><div class="label">Net worth · ${fmtDate(s.as_of)}</div><div class="big">${fmtMoney(s.net_worth)}</div></div>
+        <div class="toolbar">${seg('ovr', RANGES, state.overview.range, true)}</div></div>
+      <div class="chart"><canvas id="c-ov-nw" aria-label="Net worth over time" role="img"></canvas></div>
+      <div class="strip">${['1D', '1W', '1M', 'YTD', '1Y'].map(moved).join('')}</div>
+    </section>
+    <div class="grid g2">
+      <div class="card"><div class="card-head"><h2>Balance sheet</h2></div>
+        ${barList([{name: 'Assets', value: s.assets}, {name: 'Liabilities', value: -Math.abs(s.liabilities), color: 'var(--s2)'}])}
+        <div class="figs">
+          <div class="fig"><div class="label">Invested in holdings</div><div class="value">${fmtMoney(s.invested)}</div></div>
+          <div class="fig"><div class="label">Unrealized gain</div><div class="value">${delta(s.unrealized.gain)}</div>
+            <div class="note">${s.unrealized.pct != null ? fmtPct(s.unrealized.pct) + ' ' : ''}on ${fmtMoney(s.unrealized.covered_value)} with cost basis</div></div>
+        </div></div>
+      <div class="card"><div class="card-head"><h2>Allocation</h2><span class="sub small">by asset class</span></div>${mixBar(mix)}${barList(mix, allocTotal)}</div>
+      <div class="card"><div class="card-head"><h2>By account type</h2></div>${barList(cat, sumValues(cat))}</div>
+      <div class="card"><div class="card-head"><h2>By institution</h2></div>${barList(inst, sumValues(inst))}</div>
     </div>
     <div class="card">
       <div class="card-head"><h2>Top holdings</h2><div class="spacer"></div><a href="#/assets">All assets →</a></div>
       <div class="scroll"><table>
-        <thead><tr><th>Asset</th><th>Class</th><th class="n">Value</th><th>Weight</th><th class="n">Gain</th></tr></thead>
+        <thead><tr><th>Asset</th><th class="wide">Class</th><th class="n">Value</th><th class="wide">Weight</th><th class="n wide">Gain</th></tr></thead>
         <tbody>${s.top_holdings.map(h => {
           const gain = h.cost_basis != null && !h.missing_basis ? h.value - h.cost_basis : null;
           const w = s.invested ? h.value / s.invested * 100 : 0;
-          return `<tr class="click" onclick="location.hash='#/assets/${h.id}'"><td><span class="tick">${esc(h.ticker || '')}</span> <span class="muted">${esc(h.name)}</span></td>
-            <td class="nowrap"><span class="dot" style="background:${classColor(h.asset_class)}"></span>${esc(h.asset_class)}</td>
-            <td class="n">${fmtMoney(h.value)}</td><td><span class="weight" style="width:${Math.max(2, w * 1.5).toFixed(0)}px"></span><span class="small muted">${w.toFixed(1)}%</span></td>
-            <td class="n">${delta(gain, gain != null && h.cost_basis ? gain / h.cost_basis * 100 : null)}</td></tr>`;
+          return `<tr class="click" onclick="location.hash='#/assets/${h.id}'"><td><div class="tick">${esc(h.ticker || h.name)}</div>${h.ticker ? `<div class="small muted">${esc(h.name)}</div>` : ''}</td>
+            <td class="nowrap wide"><span class="dot" style="background:${classColor(h.asset_class)}"></span>${esc(h.asset_class)}</td>
+            <td class="n v">${fmtMoney(h.value)}<div class="narrow small">${delta(gain)}</div></td><td class="wide"><span class="weight" style="width:${Math.max(2, w * 1.5).toFixed(0)}px"></span><span class="small muted">${w.toFixed(1)}%</span></td>
+            <td class="n wide">${delta(gain, gain != null && h.cost_basis ? gain / h.cost_basis * 100 : null)}</td></tr>`;
         }).join('')}</tbody></table></div>
-    </div>`;
+    </div></div>`;
   bindSeg(main, 'ovr', v => { state.overview.range = v; route(); });
-  lineChart('c-ov-nw', nw.points.map(p => p.day), [{label: 'Net worth', data: nw.points.map(p => p.value), color: css('--s1'), fill: true}]);
-  const cat = s.allocation.category.filter(x => x.value > 0), inst = s.allocation.institution.filter(x => x.value > 0);
-  barChart('c-ov-cat', cat.map(x => x.name), [{label: 'Value', data: cat.map(x => x.value), color: css('--s1')}], {horizontal: true});
-  barChart('c-ov-inst', inst.map(x => x.name), [{label: 'Value', data: inst.map(x => x.value), color: css('--s1')}], {horizontal: true});
+  lineChart('c-ov-nw', nw.points.map(p => p.day), [{label: 'Net worth', data: nw.points.map(p => p.value), color: css('--line', $('.hero')), fill: true}]);
 }
 
 // ── Net worth ─────────────────────────────────────────────────────────────────
+const kindColor = (s, el) => css(s.key === 'Liabilities' ? '--s2' : '--s1', el);
 async function viewNetWorth(main) {
   const st = state.nw;
   const [nw, fl] = await Promise.all([
@@ -383,23 +509,22 @@ async function viewNetWorth(main) {
   const labels = pts.map(p => g === 'daily' ? p.day : periodLabel(p.period, g));
   const last = pts[pts.length - 1];
   const series = foldSeries(nw.series);
-  main.innerHTML = `
-    <h1>Net worth</h1>
-    <div class="sub" style="margin-bottom:16px">${last ? `${fmtMoney(last.value)} · ${delta(nw.change.change, nw.change.pct)} over this range` : 'No history yet'}</div>
-    <div class="toolbar">
-      ${seg('gran', [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['annual', 'Annual']], g)}
-      ${seg('range', RANGES, st.range)}
-      <select id="nw-group" aria-label="Break down by">
-        ${[['total', 'Total'], ['kind', 'Assets vs liabilities'], ['asset_class', 'By asset class'], ['category', 'By account type'], ['account', 'By account'], ['institution', 'By institution']]
-          .map(([v, l]) => `<option value="${v}" ${v === st.group ? 'selected' : ''}>${l}</option>`).join('')}
-      </select>
-    </div>
-    <div class="card" style="margin-bottom:16px">
-      <div class="card-head"><h2>Net worth</h2></div>
+  const groups = [['total', 'Total'], ['kind', 'Assets vs liabilities'], ['asset_class', 'By asset class'], ['category', 'By account type'], ['account', 'By account'], ['institution', 'By institution']];
+  main.innerHTML = `<div class="stack">
+    <section class="hero">
+      <div class="hero-top">
+        <div><div class="label">Net worth${st.group === 'total' ? '' : ` · ${groups.find(([v]) => v === st.group)[1]}`}</div><div class="big">${last ? fmtMoney(last.value) : '—'}</div>
+          <div>${last ? `${delta(nw.change.change, nw.change.pct)} <span class="muted">over this range</span>` : '<span class="muted">No history yet</span>'}</div></div>
+        <div class="toolbar">
+          ${seg('range', RANGES, st.range, true)}
+          ${seg('gran', [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['annual', 'Annual']], g)}
+          <select id="nw-group" aria-label="Break down by">${groups.map(([v, l]) => `<option value="${v}" ${v === st.group ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        </div>
+      </div>
       <div class="chart tall"><canvas id="c-nw" role="img" aria-label="Net worth history"></canvas></div>
-      ${series.length ? legendHtml(series.map((s, i) => ({name: s.name, color: seriesColor(s, i, st.group)}))) : ''}
-    </div>
-    <div class="grid g2" style="margin-bottom:16px">
+      <div id="nw-legend"></div>
+    </section>
+    <div class="grid g2">
       <div class="card"><div class="card-head"><h2>Change per ${{daily: 'day', weekly: 'week', monthly: 'month', annual: 'year'}[g]}</h2></div>
         <div class="chart"><canvas id="c-nw-chg"></canvas></div></div>
       <div class="card"><div class="card-head"><h2>What moved it</h2><div class="spacer"></div>${seg('flows', [['weekly', 'W'], ['monthly', 'M'], ['annual', 'Y']], st.flows)}</div>
@@ -409,25 +534,26 @@ async function viewNetWorth(main) {
     <div class="card">
       <div class="card-head"><h2>Periods</h2><div class="spacer"></div>${g === 'daily' && pts.length > 120 ? '<span class="small muted">most recent 120 days</span>' : ''}</div>
       <div class="scroll"><table><thead><tr><th>Period</th><th class="n">Net worth</th><th class="n">Change</th><th class="n">%</th></tr></thead>
-      <tbody>${pts.slice().reverse().slice(0, 120).map((p, i) => `<tr><td>${g === 'daily' ? fmtDate(p.day) : periodLabel(p.period, g)}</td>
+      <tbody>${pts.slice().reverse().slice(0, 120).map((p, i) => `<tr><td class="nowrap">${g === 'daily' ? fmtDate(p.day) : periodLabel(p.period, g)}</td>
         <td class="n">${fmtMoney(p.value)}</td><td class="n">${delta(p.change, null)}</td><td class="n">${fmtPct(p.pct)}</td></tr>`).join('')}</tbody></table></div>
-    </div>`;
+    </div></div>`;
   bindSeg(main, 'gran', v => { st.granularity = v; route(); });
   bindSeg(main, 'range', v => { st.range = v; route(); });
   bindSeg(main, 'flows', v => { st.flows = v; route(); });
   $('#nw-group').onchange = e => { st.group = e.target.value; route(); };
-  const groupTitle = $('#nw-group').selectedOptions[0].text;
-  main.querySelector('.card .card-head h2').textContent = st.group === 'total' ? 'Net worth' : `Net worth · ${groupTitle}`;
+  const hero = $('.hero');
+  if (series.length) $('#nw-legend').innerHTML = legendHtml([...series.map((x, i) => ({name: x.name, color: st.group === 'kind' ? kindColor(x, hero) : seriesColor(x, i, st.group, hero)})),
+    ...(st.group === 'kind' ? [{name: 'Net worth', color: css('--ink', hero)}] : [])]);
 
   if (st.group === 'total') {
-    if (g === 'daily' || g === 'weekly') lineChart('c-nw', labels, [{label: 'Net worth', data: pts.map(p => p.value), color: css('--s1'), fill: true}]);
-    else barChart('c-nw', labels, [{label: 'Net worth', data: pts.map(p => p.value), color: css('--s1')}]);
+    if (g === 'daily' || g === 'weekly') lineChart('c-nw', labels, [{label: 'Net worth', data: pts.map(p => p.value), color: css('--line', hero), fill: true}]);
+    else barChart('c-nw', labels, [{label: 'Net worth', data: pts.map(p => p.value), color: css('--line', hero)}]);
   } else if (st.group === 'kind') {
-    const ds = series.map(s => ({label: s.name, data: s.values, color: s.key === 'Liabilities' ? css('--s2') : css('--s1')}));
-    ds.push({label: 'Net worth', data: pts.map(p => p.value), color: css('--ink'), type: 'line', borderDash: [4, 3]});
+    const ds = series.map(s => ({label: s.name, data: s.values, color: kindColor(s, hero), stack: 'balance'}));
+    ds.push({label: 'Net worth', data: pts.map(p => p.value), color: css('--ink', hero), type: 'line', borderDash: [4, 3], borderWidth: 2, borderColor: css('--ink', hero), stack: 'net', order: -1});
     barOrLine(g, labels, ds, false);
   } else {
-    const ds = series.map((s, i) => ({label: s.name, data: s.values, color: seriesColor(s, i, st.group), fill: true}));
+    const ds = series.map((s, i) => ({label: s.name, data: s.values, color: seriesColor(s, i, st.group, hero), fill: true}));
     barOrLine(g, labels, ds, true);
   }
   const chg = pts.filter(p => p.change != null);
@@ -442,7 +568,7 @@ async function viewNetWorth(main) {
 }
 function barOrLine(g, labels, ds, stacked) {
   if (g === 'daily' || g === 'weekly') lineChart('c-nw', labels, ds.map(d => d.type === 'line' ? {...d, fill: false} : d), {stacked, legend: false});
-  else barChart('c-nw', labels, ds, {stacked, legend: false});
+  else barChart('c-nw', labels, ds, {stacked: true, legend: false});
 }
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
@@ -452,28 +578,26 @@ async function viewAccounts(main) {
   const groups = {};
   for (const a of open) (groups[a.category] ||= []).push(a);
   const order = Object.keys(groups).sort((x, y) => sumOf(groups[y]) - sumOf(groups[x]));
-  const row = a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'">
-      <td><div>${esc(a.name)} ${a.mask ? `<span class="muted small">••${esc(a.mask)}</span>` : ''} ${!a.included ? '<span class="pill">excluded</span>' : ''}
-        ${a.item_status && a.item_status !== 'ok' ? '<span class="pill warn">reconnect</span>' : ''}</div>
-        <div class="small muted">${esc(a.institution || 'Manual')}${a.source === 'manual' ? ' · manual' : ''}${a.tracking?.value != null ? ` · follows ${esc(a.tracking.ticker)} since ${fmtDate(a.tracking.ref_day)}` : a.value_day ? ` · as of ${fmtDate(a.value_day)}` : ''}</div></td>
-      <td>${spark(a.spark)}</td>
-      <td class="n">${a.kind === 'liability' ? '−' : ''}${fmtMoney(a.current_value)}</td>
-      <td class="n">${delta(a.change_1d * (a.kind === 'liability' ? -1 : 1))}</td>
-      <td class="n">${delta(a.change_1m * (a.kind === 'liability' ? -1 : 1))}</td>
-      <td class="n">${delta(a.gain)}</td></tr>`;
-  main.innerHTML = `
-    <div class="toolbar"><div><h1>Accounts</h1><div class="sub">${open.length} open · ${fmtMoney(sumOf(open.filter(a => a.included)))} net</div></div>
-      <div class="spacer"></div><button class="btn" id="add-acct">+ Manual account</button><a class="btn primary" href="#/connections">Connect institution</a></div>
-    <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Balances by account</h2></div><div class="chart short"><canvas id="c-accts"></canvas></div></div>
-    ${open.length ? `<div class="card scroll"><table>
-      <thead><tr><th>Account</th><th>90 days</th><th class="n">Value</th><th class="n">1 day</th><th class="n">30 days</th><th class="n">Unrealized</th></tr></thead>
-      ${order.map(c => `<tbody><tr><td colspan="2"><div class="group-title">${esc(c)}</div></td><td class="n"><div class="group-title" style="justify-content:flex-end">${fmtMoney(sumOf(groups[c]))}</div></td><td colspan="3"></td></tr>${groups[c].map(row).join('')}</tbody>`).join('')}
-    </table></div>` : '<div class="empty">No accounts yet.</div>'}
-    ${closed.length ? `<div class="card scroll" style="margin-top:16px"><h2>Closed</h2><table><tbody>${closed.map(a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'"><td>${esc(a.name)} <span class="muted small">${esc(a.institution)}</span></td><td class="n muted">closed ${fmtDate(a.closed_on)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
-  $('#add-acct').onclick = () => accountDialog();
   const ranked = open.filter(a => a.included && a.current_value).sort((x, y) => signed(y) - signed(x));
-  barChart('c-accts', ranked.map(a => a.name), [{label: 'Value', data: ranked.map(signed),
-    backgroundColor: ranked.map(a => a.kind === 'liability' ? css('--s2') : css('--s1'))}], {horizontal: true});
+  const row = a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'">
+      <td><div class="tick">${esc(a.name)} ${a.mask ? `<span class="muted small">••${esc(a.mask)}</span>` : ''} ${!a.included ? '<span class="pill">excluded</span>' : ''}
+        ${a.item_status && a.item_status !== 'ok' ? '<span class="pill warn">reconnect</span>' : ''}</div>
+        <div class="small muted">${esc(a.institution || 'Manual')}${a.source === 'manual' && a.institution ? ' · manual' : ''}${a.tracking?.value != null ? ` · follows ${esc(a.tracking.ticker)}<span class="wide"> since ${fmtDate(a.tracking.ref_day)}</span>` : a.value_day ? `<span class="wide"> · as of ${fmtDate(a.value_day)}</span>` : ''}</div></td>
+      <td class="spark-cell">${spark(a.kind === 'liability' ? a.spark?.map(v => -v) : a.spark, isNarrow() ? 56 : 120)}</td>
+      <td class="n v">${a.kind === 'liability' ? '−' : ''}${fmtMoney(a.current_value)}<div class="narrow small">${delta(a.change_1m * (a.kind === 'liability' ? -1 : 1))}</div></td>
+      <td class="n wide">${delta(a.change_1d * (a.kind === 'liability' ? -1 : 1))}</td>
+      <td class="n wide">${delta(a.change_1m * (a.kind === 'liability' ? -1 : 1))}</td>
+      <td class="n wide">${delta(a.gain)}</td></tr>`;
+  main.innerHTML = `<div class="stack">
+    <div class="page-head"><div><h1>Accounts</h1><div class="sub">${open.length} open · ${fmtMoney(sumOf(open.filter(a => a.included)))} net</div></div>
+      <button class="btn" id="add-acct">+ Manual account</button><a class="btn primary" href="#/connections">Connect institution</a></div>
+    ${open.length ? `<div class="card scroll"><table>
+      <thead><tr><th>Account</th><th>90 days</th><th class="n">Value</th><th class="n wide">1 day</th><th class="n wide">30 days</th><th class="n wide">Unrealized</th></tr></thead>
+      ${order.map(c => `<tbody><tr class="group"><td colspan="2">${esc(c)}</td><td class="n">${fmtMoney(sumOf(groups[c]))}</td><td colspan="3" class="wide"></td></tr>${groups[c].map(row).join('')}</tbody>`).join('')}
+    </table></div>` : '<div class="empty">No accounts yet.</div>'}
+    ${ranked.length > 1 ? `<div class="card"><div class="card-head"><h2>Balances by account</h2></div>${barList(ranked.map(a => ({name: a.name, value: signed(a), color: a.kind === 'liability' ? 'var(--s2)' : 'var(--s1)'})))}</div>` : ''}
+    ${closed.length ? `<div class="card scroll"><h2>Closed</h2><table><tbody>${closed.map(a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'"><td>${esc(a.name)} <span class="muted small">${esc(a.institution)}</span></td><td class="n muted">closed ${fmtDate(a.closed_on)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
+  $('#add-acct').onclick = () => accountDialog();
 }
 const signed = a => (a.kind === 'liability' ? -1 : 1) * (a.current_value || 0);
 const sumOf = list => list.reduce((s, a) => s + signed(a), 0);
@@ -528,10 +652,10 @@ function accountDialog(acct = null) {
 
 function cellarNote(st) {
   const base = 'Value from CellarTracker, once a month.';
-  if (!st || st.ok == null) return `<div class="small muted" style="margin:-8px 0 12px">${base}</div>`;
-  if (!st.ok) return `<div class="small" style="margin:-8px 0 12px;color:var(--down)">${base} Last try failed: ${esc(st.error || 'unknown error')}</div>`;
+  if (!st || st.ok == null) return `<div class="small muted">${base}</div>`;
+  if (!st.ok) return `<div class="small" style="color:var(--down)">${base} Last try failed: ${esc(st.error || 'unknown error')}</div>`;
   const unv = st.unvalued ? ` (${st.unvalued} at purchase price)` : '';
-  return `<div class="small muted" style="margin:-8px 0 12px">${base} ${st.bottles.toLocaleString('en-US')} bottles${unv}, checked ${new Date(st.at).toLocaleString()}.</div>`;
+  return `<div class="small muted">${base} ${st.bottles.toLocaleString('en-US')} bottles${unv}, checked ${new Date(st.at).toLocaleString()}.</div>`;
 }
 
 async function viewAccount(main, id) {
@@ -545,42 +669,44 @@ async function viewAccount(main, id) {
   const totalValue = d.holdings.reduce((s, x) => s + x.value, 0);
   const cost = d.holdings.filter(x => x.cost_basis != null).reduce((s, x) => s + x.cost_basis, 0);
   const covered = d.holdings.filter(x => x.cost_basis != null).reduce((s, x) => s + x.value, 0);
-  main.innerHTML = `
-    <a class="back" href="#/accounts">← Accounts</a>
-    <div class="toolbar"><div><h1>${esc(a.name)} ${a.mask ? `<span class="muted">••${esc(a.mask)}</span>` : ''}</h1>
+  const moved = vals.length ? (vals[vals.length - 1] - vals[0]) * sign : null;
+  const classes = Object.keys(h.by_class).sort((x, y) => CLASS_ORDER.indexOf(x) - CLASS_ORDER.indexOf(y));
+  main.innerHTML = `<div class="stack">
+    <div class="page-head"><div><a class="back" href="#/accounts">← Accounts</a><h1>${esc(a.name)} ${a.mask ? `<span class="muted">••${esc(a.mask)}</span>` : ''}</h1>
       <div class="sub">${esc(a.institution || 'Manual')} · ${esc(a.category)} · ${a.kind}${a.closed_on ? ` · closed ${fmtDate(a.closed_on)}` : ''}${!a.included ? ' · excluded from net worth' : ''}</div></div>
-      <div class="spacer"></div>
       <button class="btn" id="edit-acct">Edit</button>
       ${manual && !ct.linked ? '<button class="btn" id="add-holding">+ Holding</button>' : ''}
       ${ct.linked ? '<button class="btn" id="ct-sync">Sync from CellarTracker</button>' : ct.linkable ? '<button class="btn" id="ct-link">Value from CellarTracker</button>' : ''}
       <button class="btn" id="add-value">+ Value</button>
       ${manual || a.closed_on ? '<button class="btn danger" id="del-acct">Delete</button>' : ''}
     </div>
-    ${d.tracking ? `<div class="card" style="margin-bottom:16px">${d.tracking.value != null
+    ${d.tracking ? `<div class="card">${d.tracking.value != null
       ? `Estimated from <span class="tick">${esc(d.tracking.ticker)}</span>: ${fmtMoney(d.tracking.recorded_value, 2)} recorded as of ${fmtDate(d.tracking.ref_day)},
          <span class="${d.tracking.change_pct >= 0 ? 'up' : 'down'}">${fmtPct(d.tracking.change_pct)}</span> since then (close ${fmtMoney(d.tracking.price, 2)} on ${fmtDate(d.tracking.price_day)}).`
       : `Tracks <span class="tick">${esc(d.tracking.ticker)}</span>, but no close is available on or before ${fmtDate(d.tracking.ref_day)} yet, so the recorded value shows.`}
       <span class="small muted">Change the ticker or date with Edit.</span></div>` : ''}
     ${ct.linked ? cellarNote(ct.status) : ''}
-    <div class="grid g4" style="margin-bottom:16px">
-      <div class="card tile"><div class="label">Value</div><div class="value">${fmtMoney(cur * sign)}</div></div>
-      <div class="card tile"><div class="label">Change over range</div><div class="value">${vals.length ? delta((vals[vals.length - 1] - vals[0]) * sign, vals[0] ? (vals[vals.length - 1] - vals[0]) / Math.abs(vals[0]) * 100 : null) : '—'}</div></div>
-      <div class="card tile"><div class="label">Holdings</div><div class="value">${d.holdings.length}</div></div>
-      <div class="card tile"><div class="label">Unrealized gain</div><div class="value">${cost ? delta(covered - cost, (covered - cost) / cost * 100) : '—'}</div></div>
-    </div>
-    <div class="grid g2" style="margin-bottom:16px">
-      <div class="card"><div class="card-head"><h2>Value</h2><div class="spacer"></div>${seg('arange', RANGES, st.range)}</div>
-        <div class="chart"><canvas id="c-acct"></canvas></div></div>
-      <div class="card"><div class="card-head"><h2>Allocation over time</h2></div>
-        <div class="chart"><canvas id="c-acct-cls"></canvas></div><div id="acct-cls-legend"></div></div>
-    </div>
-    <div class="card scroll" style="margin-bottom:16px"><div class="card-head"><h2>Holdings</h2></div>
-      ${d.holdings.length ? `<table><thead><tr><th>Asset</th><th>Class</th><th class="n">Quantity</th><th class="n">Price</th><th class="n">Value</th><th class="n">Weight</th><th class="n">Cost basis</th><th class="n">Gain</th>${manual ? '<th></th>' : ''}</tr></thead>
-      <tbody>${d.holdings.map(x => `<tr><td><a href="#/assets/${x.security_id}"><span class="tick">${esc(x.ticker || '')}</span></a> <span class="muted">${esc(x.name)}</span>${x.reference ? `<div class="small muted">${esc(x.brand)} ${esc(x.reference)}${x.price_source === 'watch-market' && x.price_as_of ? ` · market price ${esc(x.price_as_of)}` : ''}</div>` : ''}</td>
-        <td class="nowrap"><span class="dot" style="background:${classColor(x.asset_class)}"></span>${esc(x.asset_class)}</td>
-        <td class="n">${fmtQty(x.quantity)}</td><td class="n">${fmtMoney(x.price, 2)}</td><td class="n">${fmtMoney(x.value)}</td>
-        <td class="n">${totalValue ? (x.value / totalValue * 100).toFixed(1) + '%' : '—'}</td>
-        <td class="n">${fmtMoney(x.cost_basis)}</td><td class="n">${x.cost_basis != null ? delta(x.value - x.cost_basis, x.cost_basis ? (x.value - x.cost_basis) / x.cost_basis * 100 : null) : '—'}</td>
+    <section class="hero">
+      <div class="hero-top"><div><div class="label">Value</div><div class="big">${fmtMoney(cur * sign)}</div>
+          <div>${vals.length ? `${delta(moved, vals[0] ? moved / Math.abs(vals[0]) * 100 : null)} <span class="muted">over this range</span>` : ''}</div></div>
+        <div class="toolbar">${seg('arange', RANGES, st.range, true)}</div></div>
+      <div class="chart"><canvas id="c-acct" role="img" aria-label="Account value over time"></canvas></div>
+      ${d.holdings.length ? `<div class="strip two">
+        <div><div class="label">Holdings</div><div class="value">${d.holdings.length}</div></div>
+        <div><div class="label">Cost basis</div><div class="value">${cost ? fmtMoney(cost) : '—'}</div></div>
+        <div><div class="label">Unrealized gain</div><div class="value">${cost ? delta(covered - cost) : '—'}</div></div>
+        <div><div class="label">Return on cost</div><div class="value">${cost ? fmtPct((covered - cost) / cost * 100) : '—'}</div></div></div>` : ''}
+    </section>
+    ${classes.length ? `<div class="card"><div class="card-head"><h2>Allocation over time</h2></div>
+      <div class="chart"><canvas id="c-acct-cls"></canvas></div>${legendHtml(classes.map(c => ({name: c, color: classColor(c)})))}</div>` : ''}
+    <div class="card scroll"><div class="card-head"><h2>Holdings</h2></div>
+      ${d.holdings.length ? `<table><thead><tr><th>Asset</th><th class="wide">Class</th><th class="n wide">Quantity</th><th class="n wide">Price</th><th class="n">Value</th><th class="n wide">Weight</th><th class="n wide">Cost basis</th><th class="n wide">Gain</th>${manual ? '<th></th>' : ''}</tr></thead>
+      <tbody>${d.holdings.map(x => `<tr><td><a href="#/assets/${x.security_id}" class="tick">${esc(x.ticker || x.name)}</a>${x.ticker ? `<div class="small muted">${esc(x.name)}</div>` : ''}${x.reference ? `<div class="small muted">${esc(x.brand)} ${esc(x.reference)}${x.price_source === 'watch-market' && x.price_as_of ? ` · market price ${esc(x.price_as_of)}` : ''}</div>` : ''}</td>
+        <td class="nowrap wide"><span class="dot" style="background:${classColor(x.asset_class)}"></span>${esc(x.asset_class)}</td>
+        <td class="n wide">${fmtQty(x.quantity)}</td><td class="n wide">${fmtMoney(x.price, 2)}</td>
+        <td class="n v">${fmtMoney(x.value)}<div class="narrow small">${x.cost_basis != null ? delta(x.value - x.cost_basis) : ''}</div></td>
+        <td class="n wide">${totalValue ? (x.value / totalValue * 100).toFixed(1) + '%' : '—'}</td>
+        <td class="n wide">${fmtMoney(x.cost_basis)}</td><td class="n wide">${x.cost_basis != null ? delta(x.value - x.cost_basis, x.cost_basis ? (x.value - x.cost_basis) / x.cost_basis * 100 : null) : '—'}</td>
         ${manual ? `<td class="n"><button class="btn small" data-edit-h="${x.security_id}">Edit</button></td>` : ''}</tr>`).join('')}</tbody></table>`
       : `<div class="muted">${manual ? 'No holdings. Track this account by its value, or add holdings to value it by position.' : 'This account reports a balance only.'}</div>`}
     </div>
@@ -592,7 +718,7 @@ async function viewAccount(main, id) {
         ${d.values.slice(0, 40).map(v => `<tr><td>${fmtDate(v.day)}</td><td class="n">${fmtMoney(v.value, 2)}</td><td class="muted small">${esc(v.source)}</td>
           <td class="n">${v.source === 'sync' ? '' : `<button class="btn small" data-del-v="${v.day}">Remove</button>`}</td></tr>`).join('')}
         </tbody></table>${d.values.length > 40 ? `<div class="small muted">${d.values.length - 40} older values not shown</div>` : ''}</div>
-    </div>`;
+    </div></div>`;
   bindSeg(main, 'arange', v => { st.range = v; route(); });
   $('#edit-acct').onclick = () => accountDialog(a);
   $('#add-value').onclick = () => dialog(`<h2>Record a value</h2><p class="small muted" style="margin:0">Use this to backfill history from old statements. Values carry forward until the next one.</p>
@@ -617,14 +743,8 @@ async function viewAccount(main, id) {
   main.querySelectorAll('[data-del-v]').forEach(b => b.onclick = async () => {
     try { await api(`/api/accounts/${a.id}/values/${b.dataset.delV}`, {method: 'DELETE'}); route(); } catch (e) { toast(e.message); }
   });
-  lineChart('c-acct', days, [{label: a.name, data: vals.map(v => v * sign), color: css('--s1'), fill: true}]);
-  const classes = Object.keys(h.by_class).sort((x, y) => CLASS_ORDER.indexOf(x) - CLASS_ORDER.indexOf(y));
-  if (classes.length) {
-    lineChart('c-acct-cls', days, classes.map(c => ({label: c, data: h.by_class[c].slice(i0), color: classColor(c), fill: true})), {stacked: true});
-    $('#acct-cls-legend').innerHTML = legendHtml(classes.map(c => ({name: c, color: classColor(c)})));
-  } else {
-    $('#c-acct-cls').parentElement.innerHTML = '<div class="empty">No position history for this account.</div>';
-  }
+  lineChart('c-acct', days, [{label: a.name, data: vals.map(v => v * sign), color: css('--line', $('.hero')), fill: true}]);
+  if (classes.length) lineChart('c-acct-cls', days, classes.map(c => ({label: c, data: h.by_class[c].slice(i0), color: classColor(c), fill: true})), {stacked: true});
 }
 
 function holdingDialog(accountId, h = null) {
@@ -661,29 +781,27 @@ async function viewAssets(main) {
   const byClass = {};
   for (const a of assets) byClass[a.asset_class] = (byClass[a.asset_class] || 0) + (a.value || 0);
   const classes = CLASS_ORDER.filter(c => byClass[c]);
-  main.innerHTML = `
-    <div class="toolbar"><div><h1>Assets</h1><div class="sub">${assets.length} holdings · ${fmtMoney(total)}</div></div></div>
-    <div class="grid g2" style="margin-bottom:16px">
-      <div class="card"><div class="card-head"><h2>Largest positions</h2></div><div class="chart"><canvas id="c-assets"></canvas></div></div>
-      <div class="card"><div class="card-head"><h2>Asset classes</h2></div><div class="chart"><canvas id="c-classes"></canvas></div></div>
+  const mix = classes.map(c => ({name: c, value: byClass[c], color: classColor(c), dot: true})).sort((x, y) => y.value - x.value);
+  const top = shown.slice(0, Math.max(6, mix.length)).map(a => ({name: a.ticker || a.name, value: a.value, color: classColor(a.asset_class)}));
+  main.innerHTML = `<div class="stack">
+    <div class="page-head"><div><h1>Assets</h1><div class="sub">${assets.length} holdings · ${fmtMoney(total)}</div></div></div>
+    <div class="grid g2">
+      <div class="card"><div class="card-head"><h2>Asset classes</h2></div>${mixBar(mix)}${barList(mix, total)}</div>
+      <div class="card"><div class="card-head"><h2>Largest positions</h2>${cls ? `<span class="sub small">${esc(cls)}</span>` : ''}</div>${barList(top, total)}</div>
     </div>
     <div class="toolbar">${seg('cls', [['', 'All'], ...classes.map(c => [c, c])], cls)}</div>
     <div class="card scroll"><table>
-      <thead><tr><th>Asset</th><th>Class</th><th class="n">Quantity</th><th class="n">Price</th><th class="n">Value</th><th class="n">Weight</th>
-        <th class="n">1 day</th><th class="n">30 days</th><th class="n">Gain</th><th>Held in</th></tr></thead>
+      <thead><tr><th>Asset</th><th class="wide">Class</th><th class="n wide">Quantity</th><th class="n wide">Price</th><th class="n">Value</th><th class="n wide">Weight</th>
+        <th class="n wide">1 day</th><th class="n wide">30 days</th><th class="n wide">Gain</th><th class="wide">Held in</th></tr></thead>
       <tbody>${shown.map(a => `<tr class="click" onclick="location.hash='#/assets/${a.id}'">
-        <td style="min-width:200px"><div class="tick">${esc(a.ticker || a.name)}</div>${a.ticker ? `<div class="small muted">${esc(a.name)}</div>` : ''}</td>
-        <td class="nowrap"><span class="dot" style="background:${classColor(a.asset_class)}"></span>${esc(a.asset_class)}</td>
-        <td class="n">${fmtQty(a.quantity)}</td><td class="n">${fmtMoney(a.close_price, 2)}</td><td class="n">${fmtMoney(a.value)}</td>
-        <td class="n">${a.weight != null ? a.weight.toFixed(1) + '%' : '—'}</td>
-        <td class="n">${delta(a.change_1d)}</td><td class="n">${delta(a.change_1m)}</td>
-        <td class="n">${delta(a.gain, a.gain != null && a.cost_basis ? a.gain / a.cost_basis * 100 : null)}</td>
-        <td class="small muted">${a.positions.map(p => esc(p.account)).join(', ')}</td></tr>`).join('')}</tbody></table></div>`;
+        <td><div class="tick">${esc(a.ticker || a.name)}</div>${a.ticker ? `<div class="small muted">${esc(a.name)}</div>` : ''}</td>
+        <td class="nowrap wide"><span class="dot" style="background:${classColor(a.asset_class)}"></span>${esc(a.asset_class)}</td>
+        <td class="n wide">${fmtQty(a.quantity)}</td><td class="n wide">${fmtMoney(a.close_price, 2)}</td><td class="n v">${fmtMoney(a.value)}<div class="narrow small">${delta(a.gain)}</div></td>
+        <td class="n wide">${a.weight != null ? a.weight.toFixed(1) + '%' : '—'}</td>
+        <td class="n wide">${delta(a.change_1d)}</td><td class="n wide">${delta(a.change_1m)}</td>
+        <td class="n wide">${delta(a.gain, a.gain != null && a.cost_basis ? a.gain / a.cost_basis * 100 : null)}</td>
+        <td class="small muted wide">${a.positions.map(p => esc(p.account)).join(', ')}</td></tr>`).join('')}</tbody></table></div></div>`;
   bindSeg(main, 'cls', v => { state.assets.cls = v; route(); });
-  const top = shown.slice(0, 12);
-  barChart('c-assets', top.map(a => a.ticker || a.name.slice(0, 18)), [{label: 'Value', data: top.map(a => a.value),
-    backgroundColor: top.map(a => classColor(a.asset_class))}], {horizontal: true});
-  barChart('c-classes', classes, [{label: 'Value', data: classes.map(c => byClass[c]), backgroundColor: classes.map(classColor)}]);
 }
 
 async function viewAsset(main, id) {
@@ -692,45 +810,47 @@ async function viewAsset(main, id) {
   const total = d.positions.reduce((x, p) => x + p.value, 0);
   const cost = d.positions.filter(p => p.cost_basis != null).reduce((x, p) => x + p.cost_basis, 0);
   const i0 = sliceRange(h.days, state.account.range);
-  main.innerHTML = `
-    <a class="back" href="#/assets">← Assets</a>
-    <div class="toolbar"><div><h1>${esc(s.ticker ? s.ticker + ' · ' : '')}${esc(s.name)}</h1>
+  const vals = h.values.slice(i0), moved = vals.length ? vals[vals.length - 1] - vals[0] : null;
+  main.innerHTML = `<div class="stack">
+    <div class="page-head"><div><a class="back" href="#/assets">← Assets</a><h1>${esc(s.ticker ? s.ticker + ' · ' : '')}${esc(s.name)}</h1>
       <div class="sub">${esc(s.type)} · last close ${fmtMoney(s.close_price, 2)}${s.close_price_as_of ? ` on ${fmtDate(s.close_price_as_of)}` : ''}</div></div>
-      <div class="spacer"></div>
       <label class="small muted">Asset class <select id="cls-ovr">${ME.asset_classes.map(c => `<option ${c === s.effective_class ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
     </div>
-    <div class="grid g4" style="margin-bottom:16px">
-      <div class="card tile"><div class="label">Value</div><div class="value">${fmtMoney(total)}</div></div>
-      <div class="card tile"><div class="label">Quantity</div><div class="value">${fmtQty(d.positions.reduce((x, p) => x + p.quantity, 0))}</div></div>
-      <div class="card tile"><div class="label">Cost basis</div><div class="value">${cost ? fmtMoney(cost) : '—'}</div></div>
-      <div class="card tile"><div class="label">Unrealized gain</div><div class="value">${cost ? delta(total - cost, (total - cost) / cost * 100) : '—'}</div></div>
-    </div>
-    <div class="grid g2" style="margin-bottom:16px">
-      <div class="card"><div class="card-head"><h2>Value held</h2><div class="spacer"></div>${seg('arange', RANGES, state.account.range)}</div><div class="chart"><canvas id="c-asset-v"></canvas></div></div>
-      <div class="card"><div class="card-head"><h2>Quantity held</h2></div><div class="chart"><canvas id="c-asset-q"></canvas></div></div>
-    </div>
+    <section class="hero">
+      <div class="hero-top"><div><div class="label">Value held</div><div class="big">${fmtMoney(total)}</div>
+          <div>${moved != null ? `${delta(moved, vals[0] ? moved / Math.abs(vals[0]) * 100 : null)} <span class="muted">over this range</span>` : ''}</div></div>
+        <div class="toolbar">${seg('arange', RANGES, state.account.range, true)}</div></div>
+      <div class="chart"><canvas id="c-asset-v" role="img" aria-label="Value held over time"></canvas></div>
+      <div class="strip two">
+        <div><div class="label">Quantity</div><div class="value">${fmtQty(d.positions.reduce((x, p) => x + p.quantity, 0))}</div></div>
+        <div><div class="label">Cost basis</div><div class="value">${cost ? fmtMoney(cost) : '—'}</div></div>
+        <div><div class="label">Unrealized gain</div><div class="value">${cost ? delta(total - cost) : '—'}</div></div>
+        <div><div class="label">Return on cost</div><div class="value">${cost ? fmtPct((total - cost) / cost * 100) : '—'}</div></div></div>
+    </section>
     <div class="grid g2">
       <div class="card scroll"><div class="card-head"><h2>Positions</h2></div><table><thead><tr><th>Account</th><th class="n">Quantity</th><th class="n">Value</th><th class="n">Gain</th></tr></thead>
         <tbody>${d.positions.map(p => `<tr class="click" onclick="location.hash='#/accounts/${p.account_id}'"><td>${esc(p.account)} <span class="muted small">${esc(p.institution)}</span></td>
         <td class="n">${fmtQty(p.quantity)}</td><td class="n">${fmtMoney(p.value)}</td><td class="n">${p.cost_basis != null ? delta(p.value - p.cost_basis) : '—'}</td></tr>`).join('')}</tbody></table></div>
       <div class="card scroll"><div class="card-head"><h2>Activity</h2></div>${activityTable(d.transactions, true)}</div>
-    </div>`;
+    </div>
+    <div class="card"><div class="card-head"><h2>Quantity held</h2></div><div class="chart"><canvas id="c-asset-q"></canvas></div></div></div>`;
   bindSeg(main, 'arange', v => { state.account.range = v; route(); });
   $('#cls-ovr').onchange = async e => { try { await api(`/api/securities/${id}`, {method: 'PATCH', body: {asset_class: e.target.value}}); toast('Asset class updated'); route(); } catch (err) { toast(err.message); } };
   const labels = h.days.slice(i0);
-  lineChart('c-asset-v', labels, [{label: 'Value', data: h.values.slice(i0), color: classColor(s.effective_class), fill: true}]);
+  lineChart('c-asset-v', labels, [{label: 'Value', data: vals, color: css('--line', $('.hero')), fill: true}]);
   lineChart('c-asset-q', labels, [{label: 'Quantity', data: h.quantity.slice(i0), color: css('--s1'), stepped: true}], {money: false});
 }
 
 // ── Activity ──────────────────────────────────────────────────────────────────
 function activityTable(rows, showAccount = true) {
   if (!rows.length) return '<div class="muted">No activity.</div>';
-  return `<table><thead><tr><th>Date</th><th>Description</th>${showAccount ? '<th>Account</th>' : ''}<th class="n">Quantity</th><th class="n">Price</th><th class="n">Cash</th></tr></thead><tbody>
-    ${rows.map(t => `<tr><td class="small nowrap">${fmtDate(t.day)}</td>
-      <td>${t.ticker ? `<a href="#/assets/${t.security_id}" class="tick">${esc(t.ticker)}</a> ` : ''}${esc(t.name)} <span class="pill">${esc(t.bucket || t.subtype || t.type)}</span></td>
-      ${showAccount ? `<td class="small muted">${esc(t.account || '')}</td>` : ''}
-      <td class="n">${t.quantity != null ? fmtQty(t.quantity) : ''}</td><td class="n">${t.price != null ? fmtMoney(t.price, 2) : ''}</td>
-      <td class="n">${delta(-t.amount)}</td></tr>`).join('')}</tbody></table>`;
+  return `<table><thead><tr><th class="wide">Date</th><th>Description</th>${showAccount ? '<th class="wide">Account</th>' : ''}<th class="n wide">Quantity</th><th class="n wide">Price</th><th class="n">Cash</th></tr></thead><tbody>
+    ${rows.map(t => `<tr><td class="small nowrap wide">${fmtDate(t.day)}</td>
+      <td>${t.ticker ? `<a href="#/assets/${t.security_id}" class="tick">${esc(t.ticker)}</a> ` : ''}${esc(t.name)} <span class="pill">${esc(t.bucket || t.subtype || t.type)}</span>
+        <div class="narrow small muted">${fmtDate(t.day)}${showAccount && t.account ? ` · ${esc(t.account)}` : ''}</div></td>
+      ${showAccount ? `<td class="small muted wide">${esc(t.account || '')}</td>` : ''}
+      <td class="n wide">${t.quantity != null ? fmtQty(t.quantity) : ''}</td><td class="n wide">${t.price != null ? fmtMoney(t.price, 2) : ''}</td>
+      <td class="n v">${cashFlow(-t.amount)}</td></tr>`).join('')}</tbody></table>`;
 }
 const BUCKET_COLORS = {Deposits: '--s3', Withdrawals: '--s2', Buys: '--s1', Sells: '--s7', Income: '--s6', Fees: '--s8', Other: '--s-other'};
 async function viewActivity(main) {
@@ -740,22 +860,22 @@ async function viewActivity(main) {
   if (st.kind) qs.set('kind', st.kind);
   if (st.q) qs.set('q', st.q);
   const [d, {accounts}] = await Promise.all([api('/api/activity?' + qs), api('/api/accounts')]);
-  const months = d.by_month.slice(-24);
+  const months = d.by_month.slice(isNarrow() ? -12 : -24);
   const used = d.buckets.filter(b => d.totals[b]);
-  main.innerHTML = `
-    <div class="toolbar"><div><h1>Activity</h1><div class="sub">${d.total} transactions</div></div><div class="spacer"></div>
+  main.innerHTML = `<div class="stack">
+    <div class="page-head"><div><h1>Activity</h1><div class="sub">${d.total} transactions</div></div>
       <button class="btn" id="add-txn">+ Manual entry</button></div>
     <div class="toolbar">
       <select id="f-acct"><option value="">All accounts</option>${accounts.map(a => `<option value="${a.id}" ${String(a.id) === String(st.account_id) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
       <select id="f-kind"><option value="">All types</option>${d.buckets.map(b => `<option ${b === st.kind ? 'selected' : ''}>${b}</option>`).join('')}</select>
       <input id="f-q" placeholder="Search ticker or description" value="${esc(st.q)}">
     </div>
-    <div class="grid g4" style="margin-bottom:16px">${used.slice(0, 4).map(b => `<div class="card tile"><div class="label"><span class="dot" style="background:${css(BUCKET_COLORS[b])}"></span>${b}</div><div class="value">${fmtMoney(d.totals[b])}</div></div>`).join('')}</div>
-    <div class="grid g2" style="margin-bottom:16px">
+    <div class="card figs four"${used.length ? '' : ' hidden'}>${used.slice(0, 4).map(b => `<div class="fig"><div class="label"><span class="dot" style="background:${css(BUCKET_COLORS[b])}"></span>${b}</div><div class="value">${fmtMoney(d.totals[b])}</div></div>`).join('')}</div>
+    <div class="grid g2">
       <div class="card"><div class="card-head"><h2>Cash moved per month</h2></div><div class="chart"><canvas id="c-act"></canvas></div></div>
       <div class="card"><div class="card-head"><h2>Dividends & interest per month</h2></div><div class="chart"><canvas id="c-inc"></canvas></div></div>
     </div>
-    <div class="card scroll">${activityTable(d.rows)}${d.total > d.rows.length ? `<div class="small muted" style="margin-top:8px">Showing ${d.rows.length} of ${d.total}. Narrow the filters to see more.</div>` : ''}</div>`;
+    <div class="card scroll">${activityTable(d.rows)}${d.total > d.rows.length ? `<div class="small muted" style="margin-top:8px">Showing ${d.rows.length} of ${d.total}. Narrow the filters to see more.</div>` : ''}</div></div>`;
   $('#f-acct').onchange = e => { st.account_id = e.target.value; route(); };
   $('#f-kind').onchange = e => { st.kind = e.target.value; route(); };
   let timer; $('#f-q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { st.q = e.target.value; route(); }, 350); };
@@ -782,17 +902,17 @@ async function viewActivity(main) {
 const PLAID_KEY = 'portfolio.plaidLink.v1';
 async function viewConnections(main) {
   const d = await api('/api/plaid/items');
-  main.innerHTML = `
-    <div class="toolbar"><div><h1>Connections</h1><div class="sub">Brokerages, banks and card issuers. Linked institutions sync every few hours.</div></div><div class="spacer"></div>
+  main.innerHTML = `<div class="stack">
+    <div class="page-head"><div><h1>Connections</h1><div class="sub">Brokerages, banks and card issuers. Linked institutions sync every few hours.</div></div>
       ${d.enabled ? '<button class="btn primary" id="connect">+ Connect an institution</button>' : ''}</div>
     ${!d.enabled ? '<div class="banner">Plaid is not configured on this server (PLAID_CLIENT_ID, PLAID_SECRET, PLAID_TOKEN_KEY). Manual accounts still work.</div>' : ''}
-    ${d.items.length ? `<div class="card scroll"><table><thead><tr><th>Institution</th><th>Status</th><th class="n">Accounts</th><th>Last synced</th><th></th></tr></thead><tbody>
-      ${d.items.map(i => `<tr><td>${esc(i.institution_name || 'Institution')}</td>
-        <td>${i.status === 'ok' ? '<span class="pill">✓ ok</span>' : `<span class="pill warn">⚠ ${esc(i.status === 'login_required' ? 'sign-in needed' : 'error')}</span> <span class="small muted">${esc(i.error_code || '')}</span>`}</td>
-        <td class="n">${i.accounts}</td><td class="small muted">${i.last_synced_at ? new Date(i.last_synced_at).toLocaleString() : 'never'}</td>
-        <td class="n">${!d.enabled ? '' : i.status === 'login_required' ? `<button class="btn" data-relink="${i.id}">Reconnect</button>` : `<button class="btn" data-sync="${i.id}">Sync now</button>`}
+    ${d.items.length ? `<div class="card scroll"><table><thead><tr><th>Institution</th><th>Status</th><th class="n wide">Accounts</th><th class="wide">Last synced</th><th></th></tr></thead><tbody>
+      ${d.items.map(i => `<tr><td><div class="tick">${esc(i.institution_name || 'Institution')}</div><div class="narrow small muted">${i.accounts} accounts</div></td>
+        <td>${i.status === 'ok' ? '<span class="pill ok">✓ ok</span>' : `<span class="pill warn">⚠ ${esc(i.status === 'login_required' ? 'sign-in needed' : 'error')}</span> <span class="small muted wide">${esc(i.error_code || '')}</span>`}</td>
+        <td class="n wide">${i.accounts}</td><td class="small muted wide">${i.last_synced_at ? new Date(i.last_synced_at).toLocaleString() : 'never'}</td>
+        <td class="n row-actions">${!d.enabled ? '' : i.status === 'login_required' ? `<button class="btn" data-relink="${i.id}">Reconnect</button>` : `<button class="btn" data-sync="${i.id}">Sync now</button>`}
           <button class="btn danger" data-remove="${i.id}">Disconnect</button></td></tr>`).join('')}
-    </tbody></table></div>` : '<div class="empty">No institutions linked yet.</div>'}`;
+    </tbody></table></div>` : '<div class="empty">No institutions linked yet.</div>'}</div>`;
   const c = $('#connect'); if (c) c.onclick = () => openPlaid();
   main.querySelectorAll('[data-sync]').forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = 'Syncing…';
