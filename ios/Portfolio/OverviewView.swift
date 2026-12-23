@@ -154,16 +154,19 @@ struct HoldingRow: View {
     var body: some View {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: 34).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold)).lineLimit(1)
-                Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            // Line by line, so a long change doesn't also shorten the title.
+            VStack(spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(title).font(.body.weight(.semibold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(Format.money(value)).monospacedDigit().layoutPriority(1)
+                }
+                HStack(spacing: 8) {
+                    Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Delta(value: change, pct: pct).font(.footnote).layoutPriority(1)
+                }
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(Format.money(value)).monospacedDigit()
-                Delta(value: change, pct: pct).font(.footnote)
-            }
-            .layoutPriority(1)
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)

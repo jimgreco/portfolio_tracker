@@ -103,22 +103,22 @@ struct AccountRow: View {
     private var detail: String {
         if account.itemStatus.map({ $0 != "ok" }) == true { return "Needs reconnecting" }
         if let tracking = account.tracking, tracking.value != nil { return "Follows \(tracking.ticker)" }
-        if account.isManual, let day = account.valueDay { return "\(account.institutionName) · \(Day.label(day))" }
+        if account.isManual, let day = account.valueDay { return "\(account.institutionName) · \(Day.short(day))" }
         return [account.institutionName, account.mask.map { "••\($0)" }].compactMap { $0 }.joined(separator: " ")
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(account.name).lineLimit(1)
+                Text(account.name).lineLimit(1).minimumScaleFactor(0.85)
                 Text(account.included ? detail : "Not in net worth · \(detail)")
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             if let spark = account.spark, Set(spark).count > 1 {
                 // A falling debt is good news.
                 let rise = ((spark.last ?? 0) - (spark.first ?? 0)) * account.sign
-                Sparkline(values: spark, color: Theme.change(rise)).frame(width: 46, height: 24)
+                Sparkline(values: spark, color: Theme.change(rise)).frame(width: 40, height: 24)
             }
             VStack(alignment: .trailing, spacing: 2) {
                 Text(Format.money(account.currentValue.map { $0 * account.sign })).monospacedDigit()
