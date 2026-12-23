@@ -2,14 +2,14 @@ import SwiftUI
 
 /// The web app's palette (webapp/index.html), light and dark.
 enum Theme {
-    static let accent = color(0x257DE0, 0x338CED)
-    static let up = color(0x006C10, 0x53C556)
-    static let down = color(0xDC3C3D, 0xEB6263)
+    static let accent = color(0x1F6FCF, 0x62A8F5)
+    static let up = color(0x0B6E2C, 0x5BCB7C)
+    static let down = color(0xC93033, 0xF2797A)
     static let series: [Color] = [
-        accent, color(0xF47230, 0xE76624), color(0x00B894, 0x00A888), color(0xF2A600, 0xD28E05),
+        color(0x257DE0, 0x338CED), color(0xF47230, 0xE76624), color(0x00B894, 0x00A888), color(0xF2A600, 0xD28E05),
         color(0xEE7FAC, 0xE24D8B), color(0x008A17, 0x0AAC23), color(0x6A4CE2, 0x9887EF), color(0xEC4647, 0xEB6263)
     ]
-    static let other = color(0x9C9C9C, 0x6B6B6B)
+    static let other = color(0x97A0B0, 0x6C778B)
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let page = Color(uiColor: .systemGroupedBackground)
 

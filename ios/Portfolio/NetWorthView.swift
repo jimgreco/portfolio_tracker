@@ -105,7 +105,7 @@ struct NetWorthView: View {
                 .map { Part(id: period.period + $0.0, period: period.period, kind: $0.0, value: $0.1) }
         }
         let colors: KeyValuePairs<String, Color> = [
-            "Deposits": Theme.series[2], "Market": Theme.accent, "Accounts added or closed": Theme.other
+            "Deposits": Theme.series[2], "Market": Theme.series[0], "Accounts added or closed": Theme.other
         ]
         // One label for every few bars, or they run into each other.
         // Not under the outermost bars either, where a label would be cut off.

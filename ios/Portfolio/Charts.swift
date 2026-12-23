@@ -19,7 +19,7 @@ struct HistoryChart: View {
     /// The change over the range. The server's figure where there is one: it
     /// leaves out accounts added or closed. Otherwise last minus first.
     var change: Change?
-    var color: Color = Theme.accent
+    var color: Color = Theme.series[0]
     var height: CGFloat = 200
     @State private var selected: Date?
 
