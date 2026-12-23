@@ -72,6 +72,7 @@ struct HistoryChart: View {
             .chartYScale(domain: domain)
             .chartXSelection(value: $selected)
             .moneyAxis()
+            .dateAxis(points)
             .frame(height: height)
             .sensoryFeedback(.selection, trigger: selected == nil ? nil : shown?.date)
             .accessibilityLabel("\(title) over time")
@@ -104,6 +105,7 @@ struct StackedChart: View {
             .chartForegroundStyleScale(domain: groups.map(\.name), range: groups.map(\.color))
             .chartLegend(.hidden)
             .moneyAxis()
+            .dateAxis(groups.first?.points ?? [])
             .frame(height: height)
             Legend(items: groups.map { ($0.name, $0.color, $0.points.last?.value) })
         }
@@ -214,10 +216,19 @@ extension View {
             AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { mark in
                 AxisGridLine().foregroundStyle(.quaternary)
                 AxisValueLabel {
-                    if let value = mark.as(Double.self) { Text(Format.compact(value)) }
+                    if let value = mark.as(Double.self) { Text(Format.compact(value, exact: true)) }
                 }
             }
         }
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+    }
+
+    func dateAxis(_ points: [ChartPoint]) -> some View {
+        let axis = DateTicks(from: points.first?.date, to: points.last?.date)
+        return chartXAxis {
+            AxisMarks(values: axis.dates) { _ in
+                AxisGridLine().foregroundStyle(.quaternary)
+                AxisValueLabel(format: axis.format)
+            }
+        }
     }
 }

@@ -108,8 +108,12 @@ struct NetWorthView: View {
             "Deposits": Theme.series[2], "Market": Theme.accent, "Accounts added or closed": Theme.other
         ]
         // One label for every few bars, or they run into each other.
+        // Not under the outermost bars either, where a label would be cut off.
         let every = max(1, Int((Double(periods.count) / 4).rounded(.up)))
-        let labelled = periods.indices.filter { $0 % every == 0 }.map { periods[$0].period }
+        let labelled = periods.indices.filter { index in
+            let place = (Double(index) + 0.5) / Double(periods.count)
+            return index % every == every / 2 && (periods.count <= 4 || (0.08...0.92).contains(place))
+        }.map { periods[$0].period }
         let income = periods.reduce(0) { $0 + $1.income }
         return Card(title: "What moved it") {
             Chart(parts) { part in

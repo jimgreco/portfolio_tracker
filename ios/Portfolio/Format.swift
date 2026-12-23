@@ -10,11 +10,12 @@ enum Format {
         return (value < 0 && !isZero ? "−$" : "$") + text
     }
 
-    static func compact(_ value: Double) -> String {
+    /// `exact` keeps a digit more, for an axis: $1.175M beside $1.2M.
+    static func compact(_ value: Double, exact: Bool = false) -> String {
         let size = abs(value), sign = value < 0 ? "−" : ""
         func number(_ x: Double, _ places: Int) -> String { x.formatted(.number.precision(.fractionLength(0...places)).locale(us)) }
-        if size >= 999_500 { return "\(sign)$\(number(size / 1e6, size >= 1e7 ? 1 : 2))M" }
-        if size >= 1e3 { return "\(sign)$\(number(size / 1e3, size >= 1e5 ? 0 : 1))K" }
+        if size >= 999_500 { return "\(sign)$\(number(size / 1e6, (size >= 1e7 ? 1 : 2) + (exact ? 1 : 0)))M" }
+        if size >= 1e3 { return "\(sign)$\(number(size / 1e3, size >= 1e5 && !exact ? 0 : 1))K" }
         return "\(sign)$\(number(size, 0))"
     }
 
@@ -60,6 +61,12 @@ enum Day {
 
     static func label(_ iso: String?) -> String {
         iso.flatMap(date)?.formatted(.dateTime.month(.abbreviated).day().year()) ?? "—"
+    }
+
+    /// Without the year when it is this year, for tight rows.
+    static func short(_ iso: String) -> String {
+        guard let day = date(iso), calendar.isDate(day, equalTo: Date(), toGranularity: .year) else { return label(iso) }
+        return day.formatted(.dateTime.month(.abbreviated).day())
     }
 
     /// "2026" for a year, "Dec 2026" for a month, a full date for a week or day.
@@ -122,5 +129,35 @@ struct ChartPoint: Identifiable, Equatable {
         var kept = stride(from: 0, to: points.count, by: step).map { points[$0] }
         if kept.last != last { kept.append(last) }
         return kept
+    }
+}
+
+/// Days to label under a chart: at most five, on round dates, and none so close
+/// to the right edge that its label would be cut off.
+struct DateTicks {
+    var dates: [Date] = []
+    var format: Date.FormatStyle = .dateTime.month(.abbreviated)
+
+    init(from start: Date?, to end: Date?) {
+        guard let start, let end, start < end else { return }
+        let calendar = Day.calendar
+        let limit = end.addingTimeInterval(-end.timeIntervalSince(start) * 0.1)
+        let days = Int((end.timeIntervalSince(start) / 86_400).rounded())
+        if days <= 62 {
+            format = .dateTime.month(.abbreviated).day()
+            dates = stride(from: 0, to: days, by: max(1, Int((Double(days) / 4).rounded(.up))))
+                .compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        } else {
+            let step = [1, 3, 6, 12, 24, 60, 120].first { days / 30 / $0 <= 4 } ?? 240
+            if step >= 12 { format = .dateTime.year() } else if days > 400 { format = .dateTime.month(.abbreviated).year(.twoDigits) }
+            let parts = calendar.dateComponents([.year, .month], from: start)
+            let month = (parts.year ?? 0) * 12 + (parts.month ?? 1) - 1
+            // The first round month on or after the start: Jan, Apr, Jul and Oct for a step of three.
+            dates = (0...6).compactMap {
+                let index = (month / step + $0) * step
+                return calendar.date(from: DateComponents(year: index / 12, month: index % 12 + 1, day: 1, hour: 12))
+            }
+        }
+        dates = dates.filter { $0 >= start && $0 <= limit }
     }
 }

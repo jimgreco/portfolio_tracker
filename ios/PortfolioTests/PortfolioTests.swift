@@ -166,6 +166,8 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(Format.compact(1_242_548), "$1.24M")
         XCTAssertEqual(Format.compact(-83_592), "−$83.6K")
         XCTAssertEqual(Format.compact(999_900), "$1M")
+        XCTAssertEqual(Format.compact(1_175_000, exact: true), "$1.175M")
+        XCTAssertEqual(Format.compact(122_500, exact: true), "$122.5K")
         XCTAssertEqual(Format.percent(-1.5), "−1.50%")
     }
 
@@ -206,6 +208,14 @@ final class FormatTests: XCTestCase {
     func testQueryPaths() {
         XCTAssertEqual(API.path("/api/activity", ["q": "a&b +c", "kind": nil, "limit": "5"]), "/api/activity?limit=5&q=a%26b%20%2Bc")
         XCTAssertEqual(API.path("/api/me", [:]), "/api/me")
+    }
+
+    func testDateTicks() {
+        func ticks(_ start: String, _ end: String) -> [String] { DateTicks(from: Day.date(start), to: Day.date(end)).dates.map(Day.iso) }
+        XCTAssertEqual(ticks("2025-12-22", "2026-12-22"), ["2026-01-01", "2026-04-01", "2026-07-01", "2026-10-01"])
+        XCTAssertEqual(ticks("2024-12-22", "2026-12-22"), ["2025-01-01", "2025-07-01", "2026-01-01", "2026-07-01"])
+        XCTAssertEqual(ticks("2026-11-22", "2026-12-22"), ["2026-11-22", "2026-11-30", "2026-12-08", "2026-12-16"])
+        XCTAssertEqual(ticks("2026-12-22", "2026-12-22"), [])
     }
 
     func testServerMessages() {
