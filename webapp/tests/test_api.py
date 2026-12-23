@@ -5,9 +5,16 @@
 
 Plaid is simulated at the HTTP boundary (plaid_client.post).
 """
+import base64
+import hashlib
 import os
+import time
 import unittest
 from datetime import date, timedelta
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
 
 URL = os.environ.get('PORTFOLIO_TEST_DATABASE_URL')
 if URL:
@@ -763,6 +770,77 @@ class Api(unittest.TestCase):
         self.addCleanup(setattr, app, 'CELLARTRACKER_EMAIL', '')
         wine = self.post('/api/accounts', {'name': 'Wine', 'value': 1})['id']
         self.post(f'/api/accounts/{wine}/cellartracker', {'linked': True}, status=409)
+
+
+    # ── iPhone app sign-in ──
+    VERIFIER = 'v' * 50
+
+    def challenge(self, verifier=VERIFIER):
+        return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+
+    def app_code(self):
+        r = self.client.get(f'/auth/login?app_challenge={self.challenge()}', follow_redirects=False)
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers['location'].startswith('com.jimgreco.portfolio:/signed-in?code='))
+        return parse_qs(urlsplit(r.headers['location']).query)['code'][0]
+
+    def signed_in_for_real(self, emails=('local@localhost',)):
+        """Turn the LOCAL_DEV bypass off, with these emails allowed."""
+        for name, value in (('LOCAL_DEV', False), ('ALLOWED_EMAILS', set(emails))):
+            self.addCleanup(setattr, app, name, getattr(app, name))
+            setattr(app, name, value)
+
+    def test_app_sign_in_trades_a_code_for_a_token(self):
+        code = self.app_code()
+        self.signed_in_for_real()
+        wrong = self.client.post('/auth/app/token', json={'code': code, 'verifier': 'w' * 50})
+        self.assertEqual(wrong.status_code, 401)
+        r = self.client.post('/auth/app/token', json={'code': code, 'verifier': self.VERIFIER})
+        self.assertEqual(r.status_code, 200, r.text)
+        token = r.json()['token']
+        self.assertEqual(self.client.get('/api/me').status_code, 401)
+        bearer = {'Authorization': f'Bearer {token}'}
+        self.assertEqual(self.client.get('/api/me', headers=bearer).json()['email'], 'local@localhost')
+        self.assertEqual(self.client.post('/api/accounts', json={'name': 'x'}, headers=bearer).status_code, 403)
+        self.assertEqual(self.client.post('/api/accounts', json={'name': 'x'}, headers={**bearer, **H}).status_code, 200)
+        renewed = self.client.post('/auth/app/renew', headers=bearer).json()['token']
+        self.assertEqual(self.client.get('/api/me', headers={'Authorization': f'Bearer {renewed}'}).status_code, 200)
+        # The code, the token and the web session are not interchangeable.
+        self.assertEqual(self.client.get('/api/me', headers={'Authorization': f'Bearer {code}'}).status_code, 401)
+        self.assertEqual(self.client.get('/api/me', headers={'Cookie': f'session={token}'}).status_code, 401)
+        session = app._signer.dumps({'uid': 1})
+        self.assertEqual(self.client.get('/api/me', headers={'Authorization': f'Bearer {session}'}).status_code, 401)
+        self.assertEqual(self.client.post('/auth/app/renew', headers={'Cookie': f'session={session}'}).status_code, 401)
+        app.ALLOWED_EMAILS = {'someone@else.test'}
+        self.assertEqual(self.client.get('/api/me', headers=bearer).status_code, 401)
+
+    def test_app_sign_in_rejects_a_bad_challenge_and_an_old_code(self):
+        self.assertEqual(self.client.get('/auth/login?app_challenge=short').status_code, 422)
+        code = self.app_code()
+        with mock.patch('time.time', return_value=time.time() + app.APP_CODE_MAX_AGE + 5):
+            r = self.client.post('/auth/app/token', json={'code': code, 'verifier': self.VERIFIER})
+        self.assertEqual(r.status_code, 401)
+
+    def test_google_callback_returns_to_the_app_that_asked(self):
+        self.signed_in_for_real(['me@example.test'])
+
+        class Google:
+            def __init__(self, **kw): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): return False
+            async def post(self, url, data): return httpx.Response(200, json={'access_token': 'g'})
+            async def get(self, url, headers):
+                return httpx.Response(200, json={'id': 'g1', 'email': 'me@example.test', 'verified_email': True, 'name': 'Me'})
+
+        with mock.patch.multiple(app, GOOGLE_CLIENT_ID='id', GOOGLE_CLIENT_SECRET='secret'), \
+                mock.patch.object(app.httpx, 'AsyncClient', Google):
+            for challenge, expected in ((self.challenge(), 'com.jimgreco.portfolio:/signed-in?code='), (None, '/')):
+                r = self.client.get('/auth/login', params={'app_challenge': challenge} if challenge else {}, follow_redirects=False)
+                state = parse_qs(urlsplit(r.headers['location']).query)['state'][0]
+                back = self.client.get(f'/auth/google/callback?code=c&state={state}', follow_redirects=False)
+                self.assertTrue(back.headers['location'].startswith(expected), back.headers['location'])
+                self.assertEqual('session=' in back.headers.get('set-cookie', ''), challenge is None)
+        self.client.cookies.clear()
 
 
 if __name__ == '__main__':

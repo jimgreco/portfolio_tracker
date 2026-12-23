@@ -1,0 +1,142 @@
+{
+ "as_of": "2026-12-22",
+ "net_worth": 1242548.31,
+ "assets": 1627967.32,
+ "liabilities": 385419.01,
+ "invested": 759897.57,
+ "changes": {
+  "1D": {
+   "change": 23930.82,
+   "pct": 1.96,
+   "since": "2026-12-21"
+  },
+  "1W": {
+   "change": 23508.29,
+   "pct": 1.93,
+   "since": "2026-12-15"
+  },
+  "1M": {
+   "change": 50256.66,
+   "pct": 4.22,
+   "since": "2026-11-22"
+  },
+  "YTD": {
+   "change": 277656.29,
+   "pct": 28.78,
+   "since": "2025-12-31"
+  },
+  "1Y": {
+   "change": 285179.96,
+   "pct": 29.79,
+   "since": "2025-12-22"
+  }
+ },
+ "unrealized": {
+  "cost_basis": 450341.76,
+  "gain": 309555.81,
+  "pct": 68.74,
+  "covered_value": 759897.57
+ },
+ "allocation": {
+  "asset_class": [
+   {
+    "name": "Stocks",
+    "value": 71363.65
+   },
+   {
+    "name": "Private",
+    "value": 65000.0
+   },
+   {
+    "name": "Crypto",
+    "value": 21774.15
+   }
+  ],
+  "category": [
+   {
+    "name": "Private",
+    "value": 65000.0
+   },
+   {
+    "name": "Credit cards",
+    "value": -3019.01
+   },
+   {
+    "name": "Loans",
+    "value": -382400.0
+   }
+  ],
+  "institution": [
+   {
+    "name": "Charles Schwab",
+    "value": 327067.87
+   },
+   {
+    "name": "Manual",
+    "value": 65000.0
+   },
+   {
+    "name": "Rocket",
+    "value": -382400.0
+   }
+  ],
+  "account": [
+   {
+    "id": 3658,
+    "name": "Angel investments",
+    "value": 65000.0
+   },
+   {
+    "id": 5,
+    "name": "Sapphire Card",
+    "value": -3019.01
+   },
+   {
+    "id": 3657,
+    "name": "Mortgage",
+    "value": -382400.0
+   }
+  ]
+ },
+ "top_holdings": [
+  {
+   "id": 11697,
+   "ticker": null,
+   "name": "Seed round \u2014 Acme Robotics",
+   "asset_class": "Private",
+   "quantity": 1.0,
+   "value": 25000.0,
+   "cost_basis": 25000.0,
+   "missing_basis": 0,
+   "price": 25000.0
+  },
+  {
+   "id": 4,
+   "ticker": "AAPL",
+   "name": "Apple Inc.",
+   "asset_class": "Stocks",
+   "quantity": 118.7329,
+   "value": 22649.09,
+   "cost_basis": 17980.0,
+   "missing_basis": 0,
+   "price": 190.756639
+  },
+  {
+   "id": 7,
+   "ticker": "BTC",
+   "name": "Bitcoin",
+   "asset_class": "Crypto",
+   "quantity": 0.35,
+   "value": 21774.15,
+   "cost_basis": 11760.0,
+   "missing_basis": 0,
+   "price": 62211.853028
+  }
+ ],
+ "problems": [],
+ "spark": [
+  1224575.62,
+  1218617.49,
+  1242548.31
+ ]
+}

@@ -1,0 +1,95 @@
+{
+ "total": 368,
+ "rows": [
+  {
+   "id": 11238,
+   "account_id": 3,
+   "day": "2026-12-20",
+   "name": "DIVIDEND SPAXX",
+   "type": "cash",
+   "subtype": "dividend",
+   "quantity": null,
+   "price": null,
+   "amount": -310.87,
+   "fees": 0.0,
+   "source": "plaid",
+   "security_id": 8,
+   "ticker": "SPAXX",
+   "security_name": "Fidelity Government Money Market",
+   "account": "Individual Brokerage",
+   "institution": "Charles Schwab",
+   "bucket": "Income"
+  },
+  {
+   "id": 11237,
+   "account_id": 3,
+   "day": "2026-12-20",
+   "name": "DIVIDEND MSFT",
+   "type": "cash",
+   "subtype": "dividend",
+   "quantity": null,
+   "price": null,
+   "amount": -100.11,
+   "fees": 0.0,
+   "source": "plaid",
+   "security_id": 5,
+   "ticker": "MSFT",
+   "security_name": "Microsoft Corporation",
+   "account": "Individual Brokerage",
+   "institution": "Charles Schwab",
+   "bucket": "Income"
+  },
+  {
+   "id": 11236,
+   "account_id": 3,
+   "day": "2026-12-20",
+   "name": "DIVIDEND AAPL",
+   "type": "cash",
+   "subtype": "dividend",
+   "quantity": null,
+   "price": null,
+   "amount": -29.74,
+   "fees": 0.0,
+   "source": "plaid",
+   "security_id": 4,
+   "ticker": "AAPL",
+   "security_name": "Apple Inc.",
+   "account": "Individual Brokerage",
+   "institution": "Charles Schwab",
+   "bucket": "Income"
+  }
+ ],
+ "buckets": [
+  "Deposits",
+  "Withdrawals",
+  "Buys",
+  "Sells",
+  "Income",
+  "Fees",
+  "Other"
+ ],
+ "totals": {
+  "Income": 18469.76,
+  "Buys": 83592.0,
+  "Deposits": 83592.0,
+  "Sells": 11185.57
+ },
+ "by_month": [
+  {
+   "month": "2026-10",
+   "Buys": 3483.0,
+   "Deposits": 3483.0
+  },
+  {
+   "month": "2026-11",
+   "Buys": 3483.0,
+   "Deposits": 3483.0
+  },
+  {
+   "month": "2026-12",
+   "Income": 2959.91,
+   "Buys": 3483.0,
+   "Deposits": 3483.0
+  }
+ ]
+}

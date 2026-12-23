@@ -7,6 +7,7 @@ manual accounts and holdings cover everything else.
 Auth: Google OAuth, limited to ALLOWED_EMAILS. LOCAL_DEV=true bypasses it with
 a local user and applies migrations on startup (never in production).
 """
+import base64
 import hashlib
 import hmac
 import os
@@ -54,6 +55,12 @@ TZ = ZoneInfo(os.getenv('TZ_NAME', 'America/New_York'))
 APP_BUILD = os.getenv('APP_BUILD', 'dev')
 VERSION = open(os.path.join(os.path.dirname(__file__), 'VERSION')).read().strip()
 SESSION_MAX_AGE = 30 * 24 * 3600
+# The iPhone app (ios/) signs in on the same Google page, in a system browser
+# sheet, and gets a bearer token back. It renews the token as it is used, so
+# only a phone that has not opened the app for this long signs in again.
+APP_TOKEN_MAX_AGE = 90 * 24 * 3600
+APP_CODE_MAX_AGE = 120
+APP_CALLBACK = 'com.jimgreco.portfolio:/signed-in'
 SYNC_HOURS = float(os.getenv('PLAID_SYNC_HOURS', '6'))
 SCHEDULER_SECONDS = 600
 # Read-only weekly summary for the weekly-review routine (its own token, bound to
@@ -94,6 +101,10 @@ CATEGORY_CLASS = {'Cash': 'Cash', 'Real estate': 'Real estate', 'Private': 'Priv
 FLOW_SUBTYPES = {'deposit', 'withdrawal', 'contribution', 'transfer', 'distribution'}
 
 _signer = URLSafeTimedSerializer(SECRET_KEY)
+# Separate salts: a session cookie, an app sign-in code and an app token are
+# never accepted in place of one another.
+_app_code_signer = URLSafeTimedSerializer(SECRET_KEY, salt='app-sign-in-code')
+_app_token_signer = URLSafeTimedSerializer(SECRET_KEY, salt='app-token')
 
 
 def today():
@@ -219,24 +230,42 @@ def _local_user():
 def current_user(request: Request) -> dict:
     if LOCAL_DEV:
         return _local_user()
-    token = request.cookies.get('session')
+    bearer = re.fullmatch(r'Bearer (\S{20,1024})', request.headers.get('authorization') or '')
+    token = bearer.group(1) if bearer else request.cookies.get('session')
     if not token:
         raise HTTPException(401, 'Not signed in')
     try:
-        uid = _signer.loads(token, max_age=SESSION_MAX_AGE)['uid']
+        if bearer:
+            uid = _app_token_signer.loads(token, max_age=APP_TOKEN_MAX_AGE)['uid']
+        else:
+            uid = _signer.loads(token, max_age=SESSION_MAX_AGE)['uid']
     except (BadSignature, SignatureExpired, KeyError, TypeError):
         raise HTTPException(401, 'Session expired')
+    return _allowed_user(uid)
+
+
+def _allowed_user(uid) -> dict:
     with cursor() as cur:
         cur.execute('SELECT id, email, name, picture FROM users WHERE id = %s', (uid,))
         user = cur.fetchone()
-    if not user or user['email'].lower() not in ALLOWED_EMAILS:
+    if not user or (user['email'].lower() not in ALLOWED_EMAILS and not LOCAL_DEV):
         raise HTTPException(401, 'Not signed in')
     return dict(user)
 
 
+def _app_redirect(uid, challenge):
+    """Back to the iPhone app with a short-lived code. The code is useless without
+    the verifier behind `challenge`, which never leaves the app (as in PKCE)."""
+    code = _app_code_signer.dumps({'uid': uid, 'challenge': challenge})
+    return RedirectResponse(f'{APP_CALLBACK}?' + urlencode({'code': code}), status_code=302)
+
+
 @app.get('/auth/login')
-def auth_login():
+def auth_login(app_challenge: Optional[str] = Query(None, pattern=r'^[A-Za-z0-9_-]{43}$')):
+    """`app_challenge` (base64url SHA-256 of a verifier) starts the iPhone app's sign-in."""
     if LOCAL_DEV:
+        if app_challenge:
+            return _app_redirect(_local_user()['id'], app_challenge)
         return RedirectResponse('/', status_code=302)
     if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
         raise HTTPException(500, 'Google sign-in is not configured')
@@ -246,6 +275,11 @@ def auth_login():
     resp = RedirectResponse('https://accounts.google.com/o/oauth2/v2/auth?' + urlencode(params), status_code=302)
     resp.set_cookie('oauth_state', state, max_age=600, httponly=True, samesite='lax',
                     secure=APP_URL.startswith('https://'))
+    if app_challenge:
+        resp.set_cookie('app_challenge', app_challenge, max_age=600, httponly=True, samesite='lax',
+                        secure=APP_URL.startswith('https://'))
+    else:
+        resp.delete_cookie('app_challenge')
     return resp
 
 
@@ -274,6 +308,13 @@ async def auth_callback(request: Request, code: Optional[str] = None, state: Opt
                            picture = EXCLUDED.picture
                        RETURNING id""", (info['id'], email, info.get('name', ''), info.get('picture')))
         uid = cur.fetchone()['id']
+    challenge = request.cookies.get('app_challenge') or ''
+    if re.fullmatch(r'[A-Za-z0-9_-]{43}', challenge):
+        # The app keeps its own token; this browser is not signed in.
+        resp = _app_redirect(uid, challenge)
+        resp.delete_cookie('app_challenge')
+        resp.delete_cookie('oauth_state')
+        return resp
     resp = RedirectResponse('/', status_code=302)
     resp.set_cookie('session', _signer.dumps({'uid': uid}), max_age=SESSION_MAX_AGE, httponly=True,
                     samesite='lax', secure=APP_URL.startswith('https://'))
@@ -286,6 +327,36 @@ def auth_logout():
     resp = RedirectResponse('/', status_code=302)
     resp.delete_cookie('session')
     return resp
+
+
+class AppTokenBody(BaseModel):
+    code: str = Field(min_length=20, max_length=1024)
+    verifier: str = Field(min_length=43, max_length=128)
+
+
+def _app_token(user):
+    return {'token': _app_token_signer.dumps({'uid': user['id']}), 'email': user['email'], 'name': user['name']}
+
+
+@app.post('/auth/app/token')
+def auth_app_token(body: AppTokenBody):
+    """The iPhone app trades its sign-in code and verifier for a bearer token."""
+    try:
+        claims = _app_code_signer.loads(body.code, max_age=APP_CODE_MAX_AGE)
+    except (BadSignature, SignatureExpired):
+        raise HTTPException(401, 'Sign-in expired; try again')
+    digest = base64.urlsafe_b64encode(hashlib.sha256(body.verifier.encode()).digest()).rstrip(b'=').decode()
+    if not secrets.compare_digest(digest, claims['challenge']):
+        raise HTTPException(401, 'Sign-in expired; try again')
+    return JSONResponse(_app_token(_allowed_user(claims['uid'])), headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/auth/app/renew')
+def auth_app_renew(request: Request, user: dict = Depends(current_user)):
+    """A fresh token for an app that is still signed in. Never for a web session."""
+    if not (request.headers.get('authorization') or '').startswith('Bearer '):
+        raise HTTPException(401, 'Not signed in')
+    return JSONResponse(_app_token(user), headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/api/me')

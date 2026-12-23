@@ -1,0 +1,89 @@
+{
+ "assets": [
+  {
+   "id": 11697,
+   "ticker": null,
+   "name": "Seed round \u2014 Acme Robotics",
+   "type": "manual",
+   "asset_class": "Private",
+   "overridden": false,
+   "close_price": 25000.0,
+   "close_price_as_of": "2026-12-22",
+   "manual": true,
+   "quantity": 1.0,
+   "value": 25000.0,
+   "cost_basis": 25000.0,
+   "missing_basis": 0,
+   "positions": [
+    {
+     "account_id": 3658,
+     "account": "Angel investments",
+     "institution": "",
+     "quantity": 1.0,
+     "value": 25000.0
+    }
+   ],
+   "weight": 3.29,
+   "change_1d": 0.0,
+   "change_1m": 0.0,
+   "gain": 0.0
+  },
+  {
+   "id": 4,
+   "ticker": "AAPL",
+   "name": "Apple Inc.",
+   "type": "equity",
+   "asset_class": "Stocks",
+   "overridden": false,
+   "close_price": 190.756639,
+   "close_price_as_of": "2026-12-22",
+   "manual": false,
+   "quantity": 118.7329,
+   "value": 22649.09,
+   "cost_basis": 17980.0,
+   "missing_basis": 0,
+   "positions": [
+    {
+     "account_id": 3,
+     "account": "Individual Brokerage",
+     "institution": "Charles Schwab",
+     "quantity": 118.7329,
+     "value": 22649.09
+    }
+   ],
+   "weight": 2.98,
+   "change_1d": -407.69,
+   "change_1m": -419.25,
+   "gain": 4669.09
+  },
+  {
+   "id": 7,
+   "ticker": "BTC",
+   "name": "Bitcoin",
+   "type": "cryptocurrency",
+   "asset_class": "Crypto",
+   "overridden": false,
+   "close_price": 62211.853028,
+   "close_price_as_of": "2026-12-22",
+   "manual": false,
+   "quantity": 0.35,
+   "value": 21774.15,
+   "cost_basis": 11760.0,
+   "missing_basis": 0,
+   "positions": [
+    {
+     "account_id": 3,
+     "account": "Individual Brokerage",
+     "institution": "Charles Schwab",
+     "quantity": 0.35,
+     "value": 21774.15
+    }
+   ],
+   "weight": 2.87,
+   "change_1d": 132.3,
+   "change_1m": -4730.0,
+   "gain": 10014.15
+  }
+ ],
+ "total": 759897.57
+}

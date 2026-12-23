@@ -13,4 +13,6 @@ history, allocation over time, holdings, activity, recorded values),
 **Assets** (each position across accounts, with value and quantity history),
 **Activity** (buys, sells, deposits, dividends) and **Connections** (Plaid).
 
+The iPhone app in `ios/` shows the same views; see `ios/README.md`.
+
 See `CLAUDE.md` for development and `deploy/RUNBOOK.md` for the host.

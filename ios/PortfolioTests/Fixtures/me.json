@@ -1,0 +1,35 @@
+{
+ "id": 1,
+ "email": "local@localhost",
+ "name": "Local Dev",
+ "picture": null,
+ "plaid_enabled": false,
+ "plaid_env": "production",
+ "today": "2026-12-22",
+ "asset_classes": [
+  "Stocks",
+  "Funds",
+  "Bonds",
+  "Cash",
+  "Crypto",
+  "Options",
+  "Real estate",
+  "Private",
+  "Collectibles",
+  "Other"
+ ],
+ "categories": [
+  "Taxable",
+  "Retirement",
+  "Education & health",
+  "Cash",
+  "Real estate",
+  "Private",
+  "Crypto",
+  "Vehicles",
+  "Collectibles",
+  "Other",
+  "Loans",
+  "Credit cards"
+ ]
+}

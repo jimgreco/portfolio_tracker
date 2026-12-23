@@ -1,0 +1,177 @@
+{
+ "account": {
+  "id": 1,
+  "user_id": 1,
+  "source": "plaid",
+  "plaid_item_id": 1,
+  "plaid_account_id": "acc-401k",
+  "name": "Fidelity 401(k)",
+  "official_name": null,
+  "institution": "Fidelity",
+  "mask": "3579",
+  "type": "investment",
+  "subtype": "401k",
+  "kind": "asset",
+  "category": "Retirement",
+  "currency": "USD",
+  "included": true,
+  "closed_on": null,
+  "notes": "",
+  "created_at": "2026-12-23T04:27:40.037635+00:00",
+  "track_ticker": null,
+  "track_ref_date": null
+ },
+ "holdings": [
+  {
+   "security_id": 6,
+   "ticker": "FXAIX",
+   "name": "Fidelity 500 Index Fund",
+   "type": "mutual fund",
+   "asset_class": "Funds",
+   "manual": false,
+   "brand": null,
+   "reference": null,
+   "price_source": null,
+   "quantity": 1036.2732,
+   "price": 248.632864,
+   "value": 257651.57,
+   "cost_basis": 141800.0,
+   "price_as_of": "2026-12-22"
+  },
+  {
+   "security_id": 3,
+   "ticker": "BND",
+   "name": "Vanguard Total Bond Market ETF",
+   "type": "etf",
+   "asset_class": "Funds",
+   "manual": false,
+   "brand": null,
+   "reference": null,
+   "price_source": null,
+   "quantity": 855.6334,
+   "price": 74.4653,
+   "value": 63715.0,
+   "cost_basis": 53560.0,
+   "price_as_of": "2026-12-22"
+  },
+  {
+   "security_id": 8,
+   "ticker": "SPAXX",
+   "name": "Fidelity Government Money Market",
+   "type": "mutual fund",
+   "asset_class": "Cash",
+   "manual": false,
+   "brand": null,
+   "reference": null,
+   "price_source": null,
+   "quantity": 13804.34264851,
+   "price": 1.0,
+   "value": 13804.34,
+   "cost_basis": 13004.34,
+   "price_as_of": "2026-12-22"
+  }
+ ],
+ "transactions": [
+  {
+   "id": 6809,
+   "account_id": 1,
+   "plaid_transaction_id": "txn-220",
+   "security_id": 6,
+   "day": "2026-03-20",
+   "name": "DIVIDEND FXAIX",
+   "type": "cash",
+   "subtype": "dividend",
+   "quantity": null,
+   "price": null,
+   "amount": -722.08,
+   "fees": 0.0,
+   "source": "plaid",
+   "created_at": "2026-12-23T04:27:45.405077+00:00",
+   "ticker": "FXAIX",
+   "security_name": "Fidelity 500 Index Fund"
+  },
+  {
+   "id": 6726,
+   "account_id": 1,
+   "plaid_transaction_id": "txn-215",
+   "security_id": 6,
+   "day": "2026-03-15",
+   "name": "BUY FXAIX",
+   "type": "buy",
+   "subtype": "buy",
+   "quantity": 4.4088,
+   "price": 215.478477,
+   "amount": 950.0,
+   "fees": 0.0,
+   "source": "plaid",
+   "created_at": "2026-12-23T04:27:45.354515+00:00",
+   "ticker": "FXAIX",
+   "security_name": "Fidelity 500 Index Fund"
+  },
+  {
+   "id": 6725,
+   "account_id": 1,
+   "plaid_transaction_id": "txn-214",
+   "security_id": null,
+   "day": "2026-03-15",
+   "name": "Contribution",
+   "type": "cash",
+   "subtype": "contribution",
+   "quantity": null,
+   "price": null,
+   "amount": -950.0,
+   "fees": 0.0,
+   "source": "plaid",
+   "created_at": "2026-12-23T04:27:45.354515+00:00",
+   "ticker": null,
+   "security_name": null
+  }
+ ],
+ "cellartracker": {
+  "linkable": false,
+  "linked": false,
+  "status": null
+ },
+ "tracking": null,
+ "history": {
+  "days": [
+   "2026-12-20",
+   "2026-12-21",
+   "2026-12-22"
+  ],
+  "values": [
+   335230.16,
+   334961.17,
+   335170.91
+  ],
+  "by_class": {
+   "Funds": [
+    321425.82,
+    321156.83,
+    321366.57
+   ],
+   "Cash": [
+    13804.34,
+    13804.34,
+    13804.34
+   ]
+  }
+ },
+ "values": [
+  {
+   "day": "2025-11-20",
+   "value": 224159.87,
+   "source": "sync"
+  },
+  {
+   "day": "2025-11-19",
+   "value": 226920.03,
+   "source": "sync"
+  },
+  {
+   "day": "2025-11-18",
+   "value": 226993.81,
+   "source": "sync"
+  }
+ ]
+}
