@@ -60,13 +60,13 @@ final class Session {
         self.baseURL = baseURL
         self.urlSession = urlSession
         self.cache = cache
+        var token = token
         #if DEBUG
         // Simulator checks against a LOCAL_DEV server, which needs no sign-in.
-        self.token = ProcessInfo.processInfo.arguments.contains("-PortfolioLocalDev") ? "local-dev-server-token" : token
-        #else
-        self.token = token
+        if ProcessInfo.processInfo.arguments.contains("-PortfolioLocalDev") { token = "local-dev-server-token" }
         #endif
-        isSignedIn = self.token != nil
+        self.token = token
+        isSignedIn = token != nil
         email = Keychain.read("email")
     }
 
