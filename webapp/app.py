@@ -271,15 +271,12 @@ def auth_login(app_challenge: Optional[str] = Query(None, pattern=r'^[A-Za-z0-9_
         raise HTTPException(500, 'Google sign-in is not configured')
     state = secrets.token_urlsafe(24)
     params = {'client_id': GOOGLE_CLIENT_ID, 'redirect_uri': GOOGLE_CALLBACK_URL, 'response_type': 'code',
-              'scope': 'openid email profile', 'prompt': 'select_account', 'state': state}
+              'scope': 'openid email profile', 'prompt': 'select_account',
+              # The app's challenge travels with the state; the cookie holds only the random part.
+              'state': f'{state}.{app_challenge}' if app_challenge else state}
     resp = RedirectResponse('https://accounts.google.com/o/oauth2/v2/auth?' + urlencode(params), status_code=302)
     resp.set_cookie('oauth_state', state, max_age=600, httponly=True, samesite='lax',
                     secure=APP_URL.startswith('https://'))
-    if app_challenge:
-        resp.set_cookie('app_challenge', app_challenge, max_age=600, httponly=True, samesite='lax',
-                        secure=APP_URL.startswith('https://'))
-    else:
-        resp.delete_cookie('app_challenge')
     return resp
 
 
@@ -289,7 +286,8 @@ async def auth_callback(request: Request, code: Optional[str] = None, state: Opt
     if error or not code:
         raise HTTPException(400, 'Google sign-in was cancelled or failed')
     expected = request.cookies.get('oauth_state')
-    if not expected or not state or not secrets.compare_digest(expected, state):
+    nonce, _, challenge = (state or '').partition('.')
+    if not expected or not nonce or not secrets.compare_digest(expected.encode(), nonce.encode()):
         raise HTTPException(400, 'Sign-in expired; try again')
     async with httpx.AsyncClient(timeout=15) as client:
         tok = await client.post('https://oauth2.googleapis.com/token', data={
@@ -308,11 +306,9 @@ async def auth_callback(request: Request, code: Optional[str] = None, state: Opt
                            picture = EXCLUDED.picture
                        RETURNING id""", (info['id'], email, info.get('name', ''), info.get('picture')))
         uid = cur.fetchone()['id']
-    challenge = request.cookies.get('app_challenge') or ''
     if re.fullmatch(r'[A-Za-z0-9_-]{43}', challenge):
         # The app keeps its own token; this browser is not signed in.
         resp = _app_redirect(uid, challenge)
-        resp.delete_cookie('app_challenge')
         resp.delete_cookie('oauth_state')
         return resp
     resp = RedirectResponse('/', status_code=302)
