@@ -109,7 +109,8 @@ mirror its `deploy/RUNBOOK.md` §1 and §3.
    ```
 
    Until both are set the route is a 404. The token opens this one read-only
-   route and nothing else; a signed-in session does not open it.
+   route and nothing else (unless §7, §9 or §10 is turned on); a signed-in
+   session does not open it.
 3. Check from the Mac: the first prints `404`, the second a JSON envelope with
    `"app":"portfolio"`.
 
@@ -142,9 +143,10 @@ Both use the weekly-summary token (§6) and are a 404 unless this is also set in
 HOME_VALUES_WRITE=true
 ```
 
-Recreate the `portfolio` service after adding it. This is the one write the
-summary token can make; without the variable the token stays read-only. To stop
-the routine's writes, remove the variable and recreate the service.
+Recreate the `portfolio` service after adding it. This is the one write this
+variable lets the summary token make (§9 and §10 have their own); with none of
+them set the token stays read-only. To stop the routine's writes, remove the
+variable and recreate the service.
 
 ## 8. Wine cellar from CellarTracker (optional)
 

@@ -11,7 +11,7 @@ Draft from `CLAUDE.md` and `webapp/index.html`. Correct anything that is wrong.
 
 - Rankings use `barList()`: HTML bars with the value written out. Chart.js is for history only.
 - Below 700px the nav is a bottom tab bar, `.wide` table cells are hidden and `.narrow` lines inside the remaining cells replace them. Every new table needs both.
-- Pages are hash routes in one file: `#/`, `#/networth`, `#/accounts/:id`, `#/assets/:id`, `#/activity`, `#/connections`.
+- Pages are hash routes in one file: `#/`, `#/networth`, `#/accounts`, `#/accounts/:id`, `#/assets`, `#/assets/:id`, `#/activity`, `#/connections`.
 
 ## iPhone app
 

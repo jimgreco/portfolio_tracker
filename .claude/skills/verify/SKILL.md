@@ -43,7 +43,7 @@ xcrun simctl launch booted com.jimgreco.portfolio \
 
 ## 3. Exercise the change
 
-Open `http://localhost:8010` in a browser and visit each hash route you could have affected: `#/`, `#/networth`, `#/accounts/:id`, `#/assets/:id`, `#/activity`, `#/connections`.
+Open `http://localhost:8010` in a browser and visit each hash route you could have affected: `#/`, `#/networth`, `#/accounts`, `#/accounts/:id`, `#/assets`, `#/assets/:id`, `#/activity`, `#/connections`.
 
 - The headline number in the navy hero matches the sum of open accounts (liabilities negative).
 - A gain or change figure leaves out accounts added or closed in the period. Add an account in the seeded data and confirm the change chip does not jump by its full value.
