@@ -420,7 +420,7 @@ function sliceRange(days, range) {
 // ── Router ────────────────────────────────────────────────────────────────────
 const state = {nw: {granularity: 'daily', range: '1Y', group: 'total', flows: 'monthly', table: false},
                overview: {range: '1Y'}, account: {range: 'ALL'}, activity: {account_id: '', kind: '', q: ''},
-               assets: {cls: ''}};
+               assets: {cls: ''}, accounts: {hidden: false}};
 let lastPath = null;
 async function route() {
   destroyCharts();
@@ -574,7 +574,11 @@ function barOrLine(g, labels, ds, stacked) {
 // ── Accounts ──────────────────────────────────────────────────────────────────
 async function viewAccounts(main) {
   const {accounts} = await api('/api/accounts');
-  const open = accounts.filter(a => !a.closed_on), closed = accounts.filter(a => a.closed_on);
+  // Accounts left out of net worth stay off this page until asked for.
+  const st = state.accounts;
+  const hidden = accounts.filter(a => !a.included).length;
+  const shown = st.hidden ? accounts : accounts.filter(a => a.included);
+  const open = shown.filter(a => !a.closed_on), closed = shown.filter(a => a.closed_on);
   const groups = {};
   for (const a of open) (groups[a.category] ||= []).push(a);
   const order = Object.keys(groups).sort((x, y) => sumOf(groups[y]) - sumOf(groups[x]));
@@ -590,14 +594,16 @@ async function viewAccounts(main) {
       <td class="n wide">${delta(a.gain)}</td></tr>`;
   main.innerHTML = `<div class="stack">
     <div class="page-head"><div><h1>Accounts</h1><div class="sub">${open.length} open · ${fmtMoney(sumOf(open.filter(a => a.included)))} net</div></div>
+      ${hidden ? `<button class="btn" id="toggle-hidden" aria-pressed="${st.hidden}">${st.hidden ? 'Hide' : 'Show'} hidden (${hidden})</button>` : ''}
       <button class="btn" id="add-acct">+ Manual account</button><a class="btn primary" href="#/connections">Connect institution</a></div>
     ${open.length ? `<div class="card scroll"><table>
       <thead><tr><th>Account</th><th>90 days</th><th class="n">Value</th><th class="n wide">1 day</th><th class="n wide">30 days</th><th class="n wide">Unrealized</th></tr></thead>
       ${order.map(c => `<tbody><tr class="group"><td colspan="2">${esc(c)}</td><td class="n">${fmtMoney(sumOf(groups[c]))}</td><td colspan="3" class="wide"></td></tr>${groups[c].map(row).join('')}</tbody>`).join('')}
-    </table></div>` : '<div class="empty">No accounts yet.</div>'}
+    </table></div>` : `<div class="empty">${accounts.length ? 'No open accounts to show.' : 'No accounts yet.'}</div>`}
     ${ranked.length > 1 ? `<div class="card"><div class="card-head"><h2>Balances by account</h2></div>${barList(ranked.map(a => ({name: a.name, value: signed(a), color: a.kind === 'liability' ? 'var(--s2)' : 'var(--s1)'})))}</div>` : ''}
     ${closed.length ? `<div class="card scroll"><h2>Closed</h2><table><tbody>${closed.map(a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'"><td>${esc(a.name)} <span class="muted small">${esc(a.institution)}</span></td><td class="n muted">closed ${fmtDate(a.closed_on)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
   $('#add-acct').onclick = () => accountDialog();
+  if (hidden) $('#toggle-hidden').onclick = () => { st.hidden = !st.hidden; route(); };
 }
 const signed = a => (a.kind === 'liability' ? -1 : 1) * (a.current_value || 0);
 const sumOf = list => list.reduce((s, a) => s + signed(a), 0);
