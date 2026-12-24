@@ -16,8 +16,9 @@ webapp/
   history.py        pure history math (carry-forward, resampling, flows)
   migrate.py        applies db/NNN_*.sql; never run by the server in production
   db/               migrations, applied once each, in order
-  index.html        the whole UI (hash routes: #/, #/networth, #/accounts/:id,
-                    #/assets/:id, #/activity, #/connections)
+  index.html        the whole UI (hash routes: #/, #/networth, #/accounts,
+                    #/accounts/:id, #/assets, #/assets/:id, #/activity,
+                    #/connections)
   seed_demo.py      LOCAL_DEV only: two years of simulated data through the real sync code
   tests/            unittest; API tests need PORTFOLIO_TEST_DATABASE_URL
 ios/                SwiftUI iPhone app (ios/README.md); a client of the same API
