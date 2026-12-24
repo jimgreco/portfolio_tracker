@@ -167,8 +167,8 @@ jobs:
         ')
 
         udid=$(xcrun simctl create "Portfolio CI" "$device_type" "$runtime")
-        xcrun simctl boot "$udid" || true
-        xcrun simctl bootstatus "$udid" -b
+        # Left shut down: xcodebuild starts it after the build. On the xcode-27 image a
+        # running simulator slows the build until it times out (actions/runner-images#15553).
         echo "destination=platform=iOS Simulator,id=$udid" >> "$GITHUB_OUTPUT"
     - name: Run iOS unit tests
       working-directory: ios
