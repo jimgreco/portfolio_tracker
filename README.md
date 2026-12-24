@@ -6,7 +6,7 @@ holdings cover everything else (a house, a mortgage, private investments, an
 account Plaid can't reach). Net worth history is kept from every sync and
 manual valuation and shown daily, weekly, monthly and annually.
 
-Views: **Portfolio** (net worth, changes, allocation, top holdings),
+Views: **Overview** (net worth, changes, allocation, top holdings),
 **Net worth** (history by total, asset class, account type, account or
 institution; change per period; deposits vs. market), **Accounts** (value
 history, allocation over time, holdings, activity, recorded values),
