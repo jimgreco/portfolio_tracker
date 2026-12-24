@@ -10,6 +10,32 @@ permissions:
   contents: read
 
 jobs:
+  # Pull requests skip the iOS tests when no changed file can affect the app.
+  # Anything not listed here, and every run on main, still runs them.
+  changes:
+    name: Detect iOS changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.detect.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Compare with the base branch
+        id: detect
+        env:
+          NOT_IOS: '^(webapp/|deploy/|docs/|\.claude/|[^/]+\.md$)'
+        run: |
+          set -euo pipefail
+          ios=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            may_affect_ios=$(grep -vE "$NOT_IOS" <<<"$changed") || test $? -eq 1
+            if [ -n "$changed" ] && [ -z "$may_affect_ios" ]; then ios=false; fi
+          fi
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+
   tests:
     name: Python and PostgreSQL
     runs-on: ubuntu-latest
@@ -66,6 +92,9 @@ jobs:
   # iOS unit tests. No secrets: the build uses the project's placeholder
   # settings. Release values are checked in testflight.yml.
   ios-tests:
+    needs: changes
+    # Runs unless detection said it is safe to skip, so a failed detection never skips.
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 45
     permissions:
