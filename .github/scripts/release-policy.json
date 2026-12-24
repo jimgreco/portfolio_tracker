@@ -19,7 +19,7 @@
   ],
   "profiles": {
     "app": {
-      "uuid": "TO_FILL",
+      "uuid": "ce87192b-0527-4c04-b9af-f5b0fa93f7bf",
       "name": "Portfolio App Store",
       "bundleId": "com.jimgreco.portfolio",
       "groups": [],
