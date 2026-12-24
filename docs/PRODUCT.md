@@ -4,7 +4,7 @@ Draft written from `CLAUDE.md`. Jim owns this file; correct anything that is not
 
 ## What it is
 
-A private investment and net worth tracker: linked accounts through Plaid, manual assets (homes, vehicles, watches, wine), and a history of what everything was worth each day.
+A private investment and net worth tracker: linked accounts through Plaid, manual assets (homes, vehicles, watches, wine), and a history of what everything was worth each day. It is a website and an iPhone app over one server.
 
 ## Principles
 
@@ -14,6 +14,7 @@ A private investment and net worth tracker: linked accounts through Plaid, manua
 4. **Manual assets are first-class.** A house, a car, a watch or a cellar is valued by a routine on a schedule, each with a cap on how far one update may move it.
 5. **Read-only toward the outside world.** The app never moves money or trades.
 6. **Disconnecting keeps the past.** A removed institution's accounts are closed as of yesterday, not deleted.
+7. **Web and iPhone show the same figures.** The app covers Overview, Net Worth, Accounts, Assets and Activity. Linking or reconnecting an institution stays on the website.
 
 ## Not goals
 
