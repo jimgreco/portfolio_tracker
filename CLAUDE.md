@@ -3,7 +3,7 @@
 Investment and net worth tracker. FastAPI + PostgreSQL + one static page
 (`webapp/index.html`, Chart.js from a CDN). Follows the shared app standard
 (`~/code/deploy/docs/APP_STANDARD.md`): app key `portfolio`, repo
-`jimgreco/portfolio_tracker`, server-only.
+`jimgreco/portfolio_tracker`, server and iPhone app.
 
 ## Layout
 
@@ -20,6 +20,7 @@ webapp/
                     #/assets/:id, #/activity, #/connections)
   seed_demo.py      LOCAL_DEV only: two years of simulated data through the real sync code
   tests/            unittest; API tests need PORTFOLIO_TEST_DATABASE_URL
+ios/                SwiftUI iPhone app (ios/README.md); a client of the same API
 deploy/             provision.sql and RUNBOOK.md for the host
 ```
 
@@ -97,6 +98,10 @@ PORTFOLIO_TEST_DATABASE_URL=postgresql://localhost/portfolio_test python -m unit
 ## Rules
 
 - Mutating `/api/*` calls must send `X-Portfolio: 1` (the page does).
+- The iPhone app reads the same `/api/*` replies with a bearer token (`/auth/app/*`).
+  Phones keep old builds: add fields freely, but don't rename, remove or retype one
+  that `ios/Portfolio/Models.swift` decodes. A screen or rule added to one of the
+  web page and the app usually belongs in both.
 - Never log Plaid tokens or secrets. Tokens are Fernet-encrypted at rest.
 - Schema changes: add `db/NNN_name.sql` (grant the runtime role in it), and
   update `tables.json` in consolidated-deploy in the same change when tables

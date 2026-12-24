@@ -1,0 +1,48 @@
+name: Portfolio
+options:
+  bundleIdPrefix: com.jimgreco
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: V6JPQCD336
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GIT_COMMIT_HASH: ""
+targets:
+  Portfolio:
+    type: application
+    platform: iOS
+    sources:
+      - path: Portfolio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jimgreco.portfolio
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Portfolio/Info.plist
+        API_BASE_URL: https://portfolio.jim-greco.com
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: "$(IOS_PROFILE_NAME)"
+    scheme:
+      testTargets:
+        - PortfolioTests
+  PortfolioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PortfolioTests
+    dependencies:
+      - target: Portfolio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jimgreco.portfolio.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Portfolio.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Portfolio"
+        BUNDLE_LOADER: "$(TEST_HOST)"

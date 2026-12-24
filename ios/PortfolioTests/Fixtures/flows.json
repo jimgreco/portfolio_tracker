@@ -1,0 +1,35 @@
+{
+ "granularity": "monthly",
+ "periods": [
+  {
+   "period": "2026-10",
+   "start": 1160064.48,
+   "end": 1171800.36,
+   "change": 11735.88,
+   "deposits": 3483.0,
+   "accounts": 0.0,
+   "market": 8252.88,
+   "income": 0.0
+  },
+  {
+   "period": "2026-11",
+   "start": 1171800.36,
+   "end": 1196644.03,
+   "change": 24843.67,
+   "deposits": 3483.0,
+   "accounts": 0.0,
+   "market": 21360.67,
+   "income": 0.0
+  },
+  {
+   "period": "2026-12",
+   "start": 1196644.03,
+   "end": 1242548.31,
+   "change": 45904.28,
+   "deposits": 3483.0,
+   "accounts": 0.0,
+   "market": 42421.28,
+   "income": 2959.91
+  }
+ ]
+}
