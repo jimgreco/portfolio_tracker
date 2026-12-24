@@ -1,6 +1,6 @@
 {
   "app": "portfolio",
-  "appId": "TO_FILL",
+  "appId": "6851469590",
   "bundleId": "com.jimgreco.portfolio",
   "teamId": "V6JPQCD336",
   "certificateSha256": "7fb57dbf0cd7923f9ba97d8801824de79e1ba235dbe78d4a821f8195c30f0bf8",
@@ -8,7 +8,15 @@
   "testerEmailSha256s": [
     "a46343858cf3e5e2fda6339f7063190f295ece10dea50979932e69ec57ea4baa"
   ],
-  "groups": [],
+  "groups": [
+    {
+      "id": "4f5de084-ed5b-41a8-b75d-5b30728f26cf",
+      "name": "Family",
+      "internal": true,
+      "testers": 1,
+      "automatic": true
+    }
+  ],
   "profiles": {
     "app": {
       "uuid": "TO_FILL",
