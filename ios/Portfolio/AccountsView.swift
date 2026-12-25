@@ -5,13 +5,16 @@ struct AccountsView: View {
     @State private var accounts = Query<AccountList>()
     @State private var span = Span.day
     @State private var adding = false
+    /// Accounts left out of net worth stay off the list until asked for.
+    @State private var showingHidden = false
 
     enum Span: String, CaseIterable { case day = "1 day", month = "30 days", gain = "Unrealized gain" }
 
     var body: some View {
         Loaded(query: accounts, retry: load) { list in
-            let open = list.accounts.filter { $0.closedOn == nil }
-            let closed = list.accounts.filter { $0.closedOn != nil }
+            let shown = showingHidden ? list.accounts : list.accounts.filter(\.included)
+            let open = shown.filter { $0.closedOn == nil }
+            let closed = shown.filter { $0.closedOn != nil }
             if list.accounts.isEmpty {
                 ContentUnavailableView {
                     Label("No accounts", systemImage: "building.columns")
@@ -61,6 +64,12 @@ struct AccountsView: View {
         }
         .navigationTitle("Accounts")
         .toolbar {
+            if hiddenCount > 0 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(showingHidden ? "Hide Hidden Accounts" : "Show \(hiddenCount) Hidden",
+                           systemImage: showingHidden ? "eye.slash" : "eye") { showingHidden.toggle() }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Change shown", systemImage: "calendar") {
                     Picker("Change shown", selection: $span) {
@@ -76,6 +85,8 @@ struct AccountsView: View {
         .task(id: session.dataVersion) { await load() }
         .refreshes(load)
     }
+
+    private var hiddenCount: Int { accounts.value?.accounts.filter { !$0.included }.count ?? 0 }
 
     private func load() async { await accounts.load(session, "/api/accounts") }
 
