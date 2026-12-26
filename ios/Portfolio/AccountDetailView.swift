@@ -100,6 +100,7 @@ struct AccountDetailView: View {
             if cost > 0 {
                 LabeledContent("Unrealized gain") { Delta(value: gain, pct: gain / cost * 100) }
             }
+            if let prices = detail.prices, account.closedOn == nil { LabeledContent("Prices as of", value: prices.label) }
             if !account.included { LabeledContent("Net worth", value: "Not included") }
             if let closed = account.closedOn { LabeledContent("Closed", value: Day.label(closed)) }
             if let status = detail.cellartracker.status, detail.cellartracker.linked {
@@ -152,7 +153,10 @@ struct AccountDetailView: View {
                     Text(Format.money(value.value, cents: true)).monospacedDigit()
                 } label: {
                     Text(Day.label(value.day))
-                    if value.source != "sync" { Text(value.source.capitalized) }
+                    if value.source != "sync" {
+                        // A linked account's own total between syncs, from market prices.
+                        Text(value.source == "holdings" && detail.account.source == "plaid" ? "Live prices" : value.source.capitalized)
+                    }
                 }
                 // Synced values belong to the institution.
                 .swipeActions {

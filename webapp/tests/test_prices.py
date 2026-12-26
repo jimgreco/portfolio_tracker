@@ -1,6 +1,6 @@
 """Price feed parsing, without the network."""
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from unittest import mock
 
 import prices
@@ -46,3 +46,29 @@ class Parse(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Quote(unittest.TestCase):
+    def test_reads_the_latest_price_and_its_time(self):
+        payload = chart([DAY], [100.0], regularMarketPrice=364.72, regularMarketTime=DAY, currency='USD')
+        self.assertEqual(prices.parse_quote(payload),
+                         (364.72, datetime(2026, 6, 15, 14, 30, tzinfo=timezone.utc), 'USD'))
+
+    def test_a_quote_without_a_usable_price_or_time_is_refused(self):
+        for meta in ({}, {'regularMarketPrice': float('nan'), 'regularMarketTime': DAY},
+                     {'regularMarketPrice': 0, 'regularMarketTime': DAY},
+                     {'regularMarketPrice': 5, 'regularMarketTime': float('inf')},
+                     {'regularMarketPrice': 'x', 'regularMarketTime': DAY}):
+            with self.assertRaises(PriceError):
+                prices.parse_quote(chart([DAY], [1.0], **meta))
+        with self.assertRaises(PriceError):
+            prices.parse_quote({'chart': {'result': None}})
+
+    def test_share_classes_are_asked_for_with_a_dash(self):
+        self.assertEqual(prices.yahoo_symbol('brk.b'), 'BRK-B')
+        self.assertIsNone(prices.yahoo_symbol('not a ticker'))
+        seen = []
+        with mock.patch.object(prices, '_get', lambda url, params: seen.append(url) or
+                               chart([DAY], [1.0], regularMarketPrice=2.5, regularMarketTime=DAY, currency='USD')):
+            self.assertEqual(prices.fetch_quote('BRK.B')[0], 2.5)
+        self.assertTrue(seen[0].endswith('/BRK-B'))

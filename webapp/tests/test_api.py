@@ -10,7 +10,7 @@ import hashlib
 import os
 import time
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -118,6 +118,8 @@ class Api(unittest.TestCase):
         self._fetch, prices.fetch_history = prices.fetch_history, self.fake_fetch
         self._post, plaid_client.post = plaid_client.post, self.plaid.post
         self._today, app.today = app.today, lambda: TODAY
+        app._quotes.clear()
+        app._quote_refused.clear()
 
     def tearDown(self):
         plaid_client.post = self._post
@@ -199,6 +201,104 @@ class Api(unittest.TestCase):
         self.assertTrue(self.link()['sync']['ok'])
         self.assertFalse([c for c in self.plaid.calls if c.startswith('/investments/')])
         self.assertEqual(self.get('/api/summary')['net_worth'], 1500 + 300 - 100)
+
+    # ── Price days and live quotes ──────────────────────────────────────────
+    def priced(self, day):
+        for h in self.plaid.holdings:
+            h['institution_price_as_of'] = day
+
+    def quote(self, ticker, price, at):
+        app._quotes[ticker] = (price, at)
+        with app._values_lock, app.cursor() as cur:
+            return app.apply_quotes(cur)
+
+    def ira(self):
+        aid = next(a['id'] for a in self.get('/api/accounts')['accounts'] if a['name'] == 'IRA')
+        d = self.get(f'/api/accounts/{aid}')
+        return d, [(v['day'], v['value'], v['source']) for v in reversed(d['values'])]
+
+    def test_a_synced_value_is_dated_by_the_day_of_its_prices(self):
+        self.priced('2026-06-12')          # Friday's close, read on Monday
+        self.link()
+        d, values = self.ira()
+        self.assertEqual(values, [('2026-06-12', 1500, 'sync')])
+        self.assertEqual(d['prices'], {'day': '2026-06-12', 'at': None})
+        self.assertEqual(self.get('/api/summary')['net_worth'], 1500 + 300 - 100)
+        # A price day that cannot be right is not believed.
+        self.priced('2026-01-02')
+        app.today = lambda: TODAY + timedelta(days=1)
+        self.post(f"/api/plaid/items/{self.get('/api/plaid/items')['items'][0]['id']}/sync")
+        self.assertEqual(self.ira()[1], [('2026-06-12', 1500, 'sync'), ('2026-06-16', 1500, 'sync')])
+
+    def test_a_live_quote_moves_the_account_until_the_next_sync_replaces_it(self):
+        self.priced('2026-06-12')
+        self.link()
+        self.assertEqual(self.quote('VTI', 110.0, datetime(2026, 6, 15, 18, 30, tzinfo=timezone.utc)), 1)
+        d, values = self.ira()
+        # 10 shares gained 10 each; the 500 in cash stays as synced.
+        self.assertEqual(values, [('2026-06-12', 1500, 'sync'), ('2026-06-15', 1600, 'holdings')])
+        vti = next(h for h in d['holdings'] if h['ticker'] == 'VTI')
+        self.assertEqual((vti['price'], vti['value'], vti['price_as_of']), (110, 1100, '2026-06-15'))
+        s = self.get('/api/summary')
+        self.assertEqual(s['net_worth'], 1600 + 300 - 100)
+        self.assertEqual(s['prices'], {'day': '2026-06-15', 'at': '2026-06-15T14:30:00-04:00'})
+        self.assertEqual(s['changes']['1D']['change'], 100)
+        self.assertEqual(self.quote('VTI', 110.0, datetime(2026, 6, 15, 18, 40, tzinfo=timezone.utc)), 0)
+        # Tuesday: Plaid has Monday's close (108) and a deposit; the quote is at 112.
+        app.today = lambda: TODAY + timedelta(days=1)
+        self.quote('VTI', 112.0, datetime(2026, 6, 16, 14, 0, tzinfo=timezone.utc))
+        self.assertEqual(self.ira()[1][-1], ('2026-06-16', 1620, 'holdings'))
+        self.priced('2026-06-15')
+        for h in self.plaid.holdings[:2]:
+            h.update(institution_price=108, institution_value=540)
+        self.plaid.accounts[0]['balances']['current'] = 1680.0
+        item = self.get('/api/plaid/items')['items'][0]['id']
+        for _ in range(2):
+            self.post(f'/api/plaid/items/{item}/sync')
+            self.assertEqual(self.ira()[1], [('2026-06-12', 1500, 'sync'), ('2026-06-15', 1680, 'sync'),
+                                             ('2026-06-16', 1720, 'holdings')])
+        d = self.get(f"/api/accounts/{d['account']['id']}")
+        self.assertEqual(d['history']['values'][-3:], [1500, 1680, 1720])
+
+    def test_a_quote_that_is_older_or_too_far_off_is_left_out(self):
+        self.priced('2026-06-15')
+        self.link()
+        self.assertEqual(self.quote('VTI', 99.0, datetime(2026, 6, 12, 20, 0, tzinfo=timezone.utc)), 0)
+        self.assertEqual(self.quote('VTI', 140.0, datetime(2026, 6, 15, 18, 0, tzinfo=timezone.utc)), 0)
+        self.assertEqual(self.quote('VTI', 101.0, datetime(2026, 6, 16, 18, 0, tzinfo=timezone.utc)), 0)   # tomorrow
+        self.assertEqual(self.ira()[1], [('2026-06-15', 1500, 'sync')])
+
+    def test_a_manual_holding_follows_a_linked_quote(self):
+        self.link()
+        aid = self.post('/api/accounts', {'name': 'Old 401k', 'category': 'Retirement'})['id']
+        self.post(f'/api/accounts/{aid}/holdings', {'ticker': 'vti', 'asset_class': 'Funds', 'quantity': 3})
+        self.assertEqual(self.quote('VTI', 105.0, datetime(2026, 6, 15, 18, 0, tzinfo=timezone.utc)), 2)
+        d = self.get(f'/api/accounts/{aid}')
+        self.assertEqual((d['holdings'][0]['value'], d['history']['values'][-1]), (315, 315))
+        self.assertIsNone(d['prices'])
+
+    def test_quotes_are_fetched_only_for_tickers_in_linked_accounts(self):
+        self.link()
+        aid = self.post('/api/accounts', {'name': 'Old 401k', 'category': 'Retirement'})['id']
+        self.post(f'/api/accounts/{aid}/holdings', {'ticker': 'ZZZZ', 'asset_class': 'Funds', 'quantity': 3, 'price': 5})
+        asked = []
+
+        def fetch(ticker):
+            asked.append(ticker)
+            if ticker == 'SPAXX':
+                raise prices.PriceError('no data')
+            return 103.0, datetime(2026, 6, 15, 18, 0, tzinfo=timezone.utc), 'USD'
+        with mock.patch.object(prices, 'fetch_quote', fetch), mock.patch.object(app.time, 'sleep', lambda s: None):
+            self.assertEqual(app.refresh_quotes(), 1)
+        self.assertEqual(asked, ['SPAXX', 'VTI'])
+        self.assertEqual(self.ira()[1], [('2026-06-15', 1530, 'holdings')])
+
+    def test_the_market_is_open_on_weekday_trading_hours_only(self):
+        at = lambda *a: datetime(*a, tzinfo=app.TZ)
+        self.assertTrue(app.market_open(at(2026, 6, 15, 9, 30)))
+        self.assertFalse(app.market_open(at(2026, 6, 15, 9, 0)))
+        self.assertFalse(app.market_open(at(2026, 6, 15, 17, 0)))
+        self.assertFalse(app.market_open(at(2026, 6, 13, 12, 0)))
 
     def test_resync_is_idempotent_and_drops_sold_positions(self):
         self.link()

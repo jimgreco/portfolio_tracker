@@ -286,6 +286,10 @@ function delta(v, pct, money = true) {
 // Cash in or out: a sign, and green only for money coming in.
 const cashFlow = v => `<span class="${v > 0 ? 'up' : ''}">${v > 0 ? '+' : ''}${fmtMoney(v)}</span>`;
 const pctNote = (v, base) => v != null && base ? `<div class="note">${fmtPct(v / Math.abs(base) * 100)}</div>` : '';
+// {day, at} from the API: the time of the latest market quote, or just the day.
+const fmtPriced = p => !p ? '' : '<span style="white-space:nowrap">prices as of ' + (p.at
+  ? new Date(p.at).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})
+  : new Date(p.day + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric'})) + '</span>';
 const fmtDate = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) : '—';
 function periodLabel(p, g) {
   if (g === 'monthly') { const [y, m] = p.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('en-US', {month: 'short', year: 'numeric'}); }
@@ -463,7 +467,7 @@ async function viewOverview(main) {
   main.innerHTML = `<div class="stack">
     ${s.problems.length ? `<div class="banner">⚠ ${s.problems.map(p => `${esc(p.institution_name || 'A connection')} needs attention (${esc(p.error_code || p.status)})`).join('; ')} — <a href="#/connections">fix in Connections</a></div>` : ''}
     <section class="hero">
-      <div class="hero-top"><div><div class="label">Net worth · ${fmtDate(s.as_of)}</div><div class="big">${fmtMoney(s.net_worth)}</div></div>
+      <div class="hero-top"><div><div class="label">Net worth · ${fmtDate(s.as_of)}${s.prices ? ` · ${fmtPriced(s.prices)}` : ''}</div><div class="big">${fmtMoney(s.net_worth)}</div></div>
         <div class="toolbar">${seg('ovr', RANGES, state.overview.range, true)}</div></div>
       <div class="chart"><canvas id="c-ov-nw" aria-label="Net worth over time" role="img"></canvas></div>
       <div class="strip">${['1D', '1W', '1M', 'YTD', '1Y'].map(moved).join('')}</div>
@@ -693,7 +697,7 @@ async function viewAccount(main, id) {
       <span class="small muted">Change the ticker or date with Edit.</span></div>` : ''}
     ${ct.linked ? cellarNote(ct.status) : ''}
     <section class="hero">
-      <div class="hero-top"><div><div class="label">Value</div><div class="big">${fmtMoney(cur * sign)}</div>
+      <div class="hero-top"><div><div class="label">Value${d.prices && !a.closed_on ? ` · ${fmtPriced(d.prices)}` : ''}</div><div class="big">${fmtMoney(cur * sign)}</div>
           <div>${vals.length ? `${delta(moved, vals[0] ? moved / Math.abs(vals[0]) * 100 : null)} <span class="muted">over this range</span>` : ''}</div></div>
         <div class="toolbar">${seg('arange', RANGES, st.range, true)}</div></div>
       <div class="chart"><canvas id="c-acct" role="img" aria-label="Account value over time"></canvas></div>
@@ -721,7 +725,7 @@ async function viewAccount(main, id) {
         ${activityTable(d.transactions.slice(0, 15), false)}</div>
       <div class="card scroll"><div class="card-head"><h2>Recorded values</h2><span class="small muted">add past values to fill in history</span></div>
         <table><thead><tr><th>Date</th><th class="n">Value</th><th>Source</th><th></th></tr></thead><tbody>
-        ${d.values.slice(0, 40).map(v => `<tr><td>${fmtDate(v.day)}</td><td class="n">${fmtMoney(v.value, 2)}</td><td class="muted small">${esc(v.source)}</td>
+        ${d.values.slice(0, 40).map(v => `<tr><td>${fmtDate(v.day)}</td><td class="n">${fmtMoney(v.value, 2)}</td><td class="muted small">${!manual && v.source === 'holdings' ? 'live prices' : esc(v.source)}</td>
           <td class="n">${v.source === 'sync' ? '' : `<button class="btn small" data-del-v="${v.day}">Remove</button>`}</td></tr>`).join('')}
         </tbody></table>${d.values.length > 40 ? `<div class="small muted">${d.values.length - 40} older values not shown</div>` : ''}</div>
     </div></div>`;

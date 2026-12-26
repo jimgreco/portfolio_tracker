@@ -20,6 +20,20 @@ struct NamedValue: Decodable, Identifiable {
     var id: String { name }
 }
 
+/// When linked holdings were last priced: the day, and the time of the latest
+/// market quote that day when the server's live quotes set the prices.
+struct Priced: Decodable {
+    let day: String
+    let at: String?
+
+    var label: String {
+        if let moment = Day.timestamp(at) {
+            return moment.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        }
+        return Day.short(day)
+    }
+}
+
 struct Summary: Decodable {
     struct Unrealized: Decodable { let gain: Double; let pct: Double?; let coveredValue: Double }
     struct Allocation: Decodable { let assetClass, category, institution: [NamedValue] }
@@ -39,6 +53,7 @@ struct Summary: Decodable {
     struct Problem: Decodable, Identifiable { let id: Int; let institutionName: String?; let status: String }
 
     let asOf: String
+    let prices: Priced?
     let netWorth, assets, liabilities, invested: Double
     let changes: [String: Change?]
     let unrealized: Unrealized
@@ -128,6 +143,7 @@ struct AccountDetail: Decodable {
     let transactions: [Transaction]
     let cellartracker: Cellar
     let tracking: Tracking?
+    let prices: Priced?
     let history: History
     let values: [RecordedValue]
 }
