@@ -25,6 +25,16 @@ class Parse(unittest.TestCase):
         with self.assertRaises(CellarTrackerError):
             cellar_value('')
 
+    def test_an_export_that_cannot_be_read_as_csv_is_refused(self):
+        for text in (HEADER + '1,,C,,750ml,USD,1,' + '9' * 200000 + ',8,8,1,2015,Wine\r\n',
+                     HEADER.replace('\r\n', '\r') + '1,,C,,750ml,USD,1,10,8,8,1,2015,Wine\r'):
+            with self.assertRaisesRegex(CellarTrackerError, 'unexpected export'):
+                cellar_value(text)
+
+    def test_a_value_too_large_to_be_a_cellar_is_refused(self):
+        with self.assertRaisesRegex(CellarTrackerError, 'unexpected export'):
+            cellar_value(HEADER + '1,,C,,750ml,USD,1,1e308,8,8,1,2015,Wine\r\n' * 2)
+
     def test_windows_1252_export(self):
         text = cellartracker.decode((HEADER + '1,,C,,750ml,USD,1,10,8,8,1,2015,Château\r\n').encode('cp1252'))
         self.assertIn('Château', text)

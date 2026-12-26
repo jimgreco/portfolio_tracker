@@ -13,6 +13,7 @@ import httpx
 URL = 'https://query1.finance.yahoo.com/v8/finance/chart/{}'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (compatible; portfolio-tracker)', 'Accept': 'application/json'}
 TICKER = re.compile(r'[A-Z0-9][A-Z0-9.\-^=]{0,14}')
+MAX_CLOSE = 1e12   # index_prices.close holds less than 1e14
 
 
 class PriceError(Exception):
@@ -47,9 +48,16 @@ def parse_chart(payload):
     out = {}
     for i, ts in enumerate(stamps):
         v = adj[i] if i < len(adj) and adj[i] is not None else (raw[i] if i < len(raw) else None)
-        if v is None or v <= 0:
+        # A close that is not a plausible price (NaN and Infinity included), or a
+        # timestamp that is not a day, is left out like a missing one.
+        try:
+            v = float(v)
+            day = datetime.fromtimestamp(ts, tz).date()
+        except (TypeError, ValueError, OverflowError, OSError):
             continue
-        out[datetime.fromtimestamp(ts, tz).date()] = round(float(v), 6)
+        if not 0 < v < MAX_CLOSE:
+            continue
+        out[day] = round(v, 6)
     return sorted(out.items())
 
 
@@ -65,7 +73,10 @@ def fetch_history(ticker, start, end=None):
         raise
     except (httpx.HTTPError, ValueError) as exc:
         raise PriceError(type(exc).__name__)
-    rows = parse_chart(payload)
+    try:
+        rows = parse_chart(payload)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        raise PriceError('unexpected data') from None
     if not rows:
         raise PriceError('no data')
     return rows
