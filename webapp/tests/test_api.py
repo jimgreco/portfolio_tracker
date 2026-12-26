@@ -842,6 +842,234 @@ class Api(unittest.TestCase):
                 self.assertEqual('session=' in back.headers.get('set-cookie', ''), challenge is None)
         self.client.cookies.clear()
 
+    # ── Degenerate and hostile input ────────────────────────────────────────
+    def raw(self, path, content, status=422, method='POST', headers=None):
+        """A request body sent as written: NaN and Infinity are not JSON, but Python reads them."""
+        r = self.client.request(method, path, content=content,
+                                headers={**H, 'Content-Type': 'application/json', **(headers or {})})
+        self.assertEqual(r.status_code, status, r.text)
+        return r.json()
+
+    def pages_load(self):
+        for path in ('/api/summary', '/api/networth', '/api/networth?group=asset_class', '/api/flows?range=ALL',
+                     '/api/accounts', '/api/assets', '/api/activity'):
+            self.get(path)
+
+    def test_net_worth_and_flows_load_with_no_accounts(self):
+        self.assertEqual([p['change'] for p in self.get('/api/flows')['periods']], [0])
+        aid = self.post('/api/accounts', {'name': 'Hidden', 'value': 100})['id']
+        self.post(f'/api/accounts/{aid}', {'included': False}, method='PATCH')
+        self.assertEqual(self.get('/api/flows?range=ALL&granularity=weekly')['periods'][-1]['end'], 0)
+        self.pages_load()
+
+    def test_numbers_that_are_not_finite_are_refused(self):
+        aid = self.post('/api/accounts', {'name': 'Cash', 'value': 100})['id']
+        for value in (b'NaN', b'Infinity', b'-Infinity', b'"nan"', b'"inf"', b'1e400'):
+            self.raw('/api/accounts', b'{"name": "x", "value": %s}' % value)
+            self.raw(f'/api/accounts/{aid}/values', b'{"day": "2026-06-01", "value": %s}' % value)
+            self.raw(f'/api/accounts/{aid}/holdings', b'{"name": "h", "value": %s}' % value)
+            self.raw(f'/api/accounts/{aid}/holdings', b'{"name": "h", "quantity": %s, "price": 1}' % value)
+            self.raw(f'/api/accounts/{aid}/holdings', b'{"name": "h", "value": 5, "cost_basis": %s}' % value)
+            self.raw('/api/activity', b'{"account_id": %d, "day": "2026-06-01", "name": "t", "type": "cash", "amount": %s}'
+                     % (aid, value))
+            self.raw('/api/activity', b'{"account_id": %d, "day": "2026-06-01", "name": "t", "type": "buy", "amount": 1, '
+                                      b'"quantity": %s}' % (aid, value))
+        self.assertEqual(len(self.get('/api/accounts')['accounts']), 1)
+        self.assertEqual(self.get('/api/summary')['net_worth'], 100)
+        self.pages_load()
+
+    def test_routine_values_that_are_not_finite_are_refused(self):
+        house = self.post('/api/accounts', {'name': '1 Main St', 'category': 'Real estate', 'value': 500000})['id']
+        self.summary_on()
+        app.HOME_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'HOME_VALUES_WRITE', False)
+        for value in (b'NaN', b'Infinity'):
+            self.raw(f'/api/home-values/{house}', b'{"value": %s}' % value,
+                     headers={'Authorization': f'Bearer {self.SUMMARY_TOKEN}'})
+        self.assertEqual(self.get('/api/summary')['net_worth'], 500000)
+
+    def test_numbers_too_large_to_store_are_refused(self):
+        aid = self.post('/api/accounts', {'name': 'Cash', 'value': 100})['id']
+        self.post('/api/accounts', {'name': 'x', 'value': 1e15}, status=422)
+        self.post(f'/api/accounts/{aid}/values', {'day': '2026-06-01', 'value': -1e15}, status=422)
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'h', 'quantity': 1e17, 'price': 1}, status=422)
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'h', 'quantity': 2, 'price': 9e13}, status=422)
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'h', 'quantity': 1e-9, 'value': 1e9}, status=422)
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'h', 'value': 5, 'cost_basis': 1e15}, status=422)
+        txn = {'account_id': aid, 'day': '2026-06-01', 'name': 't', 'type': 'buy'}
+        self.post('/api/activity', {**txn, 'amount': 1e15}, status=422)
+        self.post('/api/activity', {**txn, 'amount': 1, 'quantity': 1e17}, status=422)
+        self.post('/api/activity', {**txn, 'amount': 1, 'price': 1e15}, status=422)
+        self.assertEqual(len(self.get('/api/accounts')['accounts']), 1)
+        self.assertEqual(self.get(f'/api/accounts/{aid}')['holdings'], [])
+        self.assertEqual(self.get('/api/activity')['total'], 0)
+        # The largest value the columns hold is still accepted.
+        self.post(f'/api/accounts/{aid}/values', {'day': '2026-06-01', 'value': 99999999999999.98})
+
+    def test_text_that_cannot_be_stored_is_refused(self):
+        aid = self.post('/api/accounts', {'name': 'Cash', 'value': 100})['id']
+        self.post('/api/accounts', {'name': 'a\x00b'}, status=422)
+        self.post('/api/accounts', {'name': 'x', 'notes': 'n\x00'}, status=422)
+        self.raw('/api/accounts', b'{"name": "\\ud800"}')
+        self.post(f'/api/accounts/{aid}', {'notes': '\x00'}, status=422, method='PATCH')
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'h\x00', 'value': 5}, status=422)
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'h', 'ticker': '\x00', 'value': 5}, status=422)
+        self.post('/api/activity', {'account_id': aid, 'day': '2026-06-01', 'name': 't\x00', 'type': 'cash', 'amount': 1},
+                  status=422)
+        self.assertEqual(self.get('/api/activity?q=%00')['total'], 0)
+        # Any other text is kept as written.
+        name = '日本語 😀 \u202e\u0628'
+        self.post(f'/api/accounts/{aid}', {'name': name}, method='PATCH')
+        self.assertEqual(self.get(f'/api/accounts/{aid}')['account']['name'], name)
+
+    def test_null_for_a_required_account_field_is_refused(self):
+        aid = self.post('/api/accounts', {'name': 'Cash', 'value': 100})['id']
+        for field in ('name', 'institution', 'category', 'kind', 'included', 'notes'):
+            self.post(f'/api/accounts/{aid}', {field: None}, status=422, method='PATCH')
+        self.assertEqual(self.get(f'/api/accounts/{aid}')['account']['name'], 'Cash')
+
+    def test_values_cannot_be_dated_in_the_future_or_before_1900(self):
+        self.post('/api/accounts', {'name': 'x', 'value': 5, 'value_day': '2026-06-16'}, status=422)
+        self.post('/api/accounts', {'name': 'x', 'value': 5, 'value_day': '0202-06-01'}, status=422)
+        self.assertEqual(self.get('/api/accounts')['accounts'], [])
+        aid = self.post('/api/accounts', {'name': 'House', 'value': 5, 'value_day': '1950-01-01'})['id']
+        self.post(f'/api/accounts/{aid}/values', {'day': '0202-06-01', 'value': 5}, status=422)
+        self.post(f'/api/accounts/{aid}/values', {'day': '1899-12-31', 'value': 5}, status=422)
+        self.post(f'/api/accounts/{aid}', {'track_ticker': 'SPY', 'track_ref_date': '0001-01-01'}, status=422, method='PATCH')
+        self.assertEqual(self.get('/api/networth')['points'][0]['day'], '1950-01-01')
+
+    def test_an_activity_entry_can_only_name_a_security_the_user_can_see(self):
+        aid = self.post('/api/accounts', {'name': 'Brokerage', 'value': 100})['id']
+        mine = self.post(f'/api/accounts/{aid}/holdings', {'name': 'Fund', 'value': 50})['security_id']
+        with app.cursor() as cur:
+            cur.execute("INSERT INTO users (email) VALUES ('other@example.com') RETURNING id")
+            cur.execute("""INSERT INTO securities (user_id, name, close_price) VALUES (%s, 'Theirs', 4242) RETURNING id""",
+                        (cur.fetchone()['id'],))
+            theirs = cur.fetchone()['id']
+        txn = {'account_id': aid, 'day': '2026-06-01', 'name': 't', 'type': 'buy', 'amount': 1}
+        for sid in (theirs, 999999, -1, 2 ** 40):
+            self.post('/api/activity', {**txn, 'security_id': sid}, status=404)
+        self.assertEqual(self.client.get(f'/api/assets/{theirs}').status_code, 404)
+        self.post('/api/activity', {**txn, 'security_id': mine})
+        self.assertEqual(self.get('/api/activity')['rows'][0]['security_id'], mine)
+
+    def test_weekly_summary_refuses_a_week_past_the_calendar(self):
+        self.summary_on()
+        self.assertIn('Monday', self.weekly('9999-12-27', status=400)['error'])
+
+    def test_vehicle_values_list_with_unreadable_mileage_notes(self):
+        on = app.date(2026, 6, 15)
+        self.assertIsNone(app._vehicle_mileage(',,, on 2026-01-01', on))
+        self.assertEqual(app._vehicle_mileage('5 on 2026-01-01, , a year', on)['perYear'], None)
+        self.assertIsNone(app._vehicle_mileage('9' * 400 + ' on 2020-01-01, ' + '9' * 400 + ' a year', on))
+        car = self.post('/api/accounts', {'name': 'Car', 'category': 'Vehicles', 'value': 30000, 'notes': 'Mileage: ,,,'})['id']
+        self.summary_on()
+        app.VEHICLE_VALUES_WRITE = True
+        self.addCleanup(setattr, app, 'VEHICLE_VALUES_WRITE', False)
+        self.assertEqual([(v['id'], v['mileage']) for v in self.home('GET', '/api/vehicle-values')['vehicles']], [(car, None)])
+
+    def test_a_request_waits_for_a_database_connection(self):
+        import threading
+        holding, release, errors = threading.Semaphore(0), threading.Event(), []
+
+        def hold():
+            with app.db():
+                holding.release()
+                release.wait(10)
+
+        def late():
+            try:
+                with app.cursor() as cur:
+                    cur.execute('SELECT 1')
+            except Exception as exc:
+                errors.append(exc)
+
+        holders = [threading.Thread(target=hold) for _ in range(8)]
+        for t in holders:
+            t.start()
+        for _ in holders:
+            self.assertTrue(holding.acquire(timeout=10))
+        ninth = threading.Thread(target=late)
+        ninth.start()
+        time.sleep(0.2)
+        release.set()
+        for t in holders + [ninth]:
+            t.join(10)
+        self.assertEqual(errors, [])
+
+    def test_two_edits_to_an_accounts_holdings_at_once_both_succeed(self):
+        import threading
+        aid = self.post('/api/accounts', {'name': 'Brokerage'})['id']
+        self.post(f'/api/accounts/{aid}/holdings', {'name': 'Fund', 'value': 50})
+        with app.cursor() as cur:
+            cur.execute('DELETE FROM holding_values')
+        errors = []
+
+        def second():
+            try:
+                with app.cursor() as cur:
+                    app.snapshot_holdings(cur, aid, TODAY, 'holdings')
+            except Exception as exc:
+                errors.append(exc)
+
+        with app.cursor() as cur:
+            app.snapshot_holdings(cur, aid, TODAY, 'holdings')
+            other = threading.Thread(target=second)
+            other.start()
+            time.sleep(0.5)   # the second snapshot is now waiting on the first one's rows
+        other.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual(self.get(f'/api/accounts/{aid}')['history']['values'][-1], 50)
+
+    def test_sync_leaves_out_numbers_that_are_not_finite(self):
+        nan = float('nan')
+        self.plaid.accounts[1]['balances']['current'] = nan
+        self.plaid.accounts[2]['balances']['current'] = {}
+        self.plaid.holdings[2]['institution_value'] = nan
+        self.plaid.securities.append({'security_id': 's-bad', 'name': 'Bad', 'type': 'equity', 'close_price': float('inf')})
+        self.plaid.holdings.append({'account_id': 'a-ira', 'security_id': 's-vti', 'quantity': nan, 'institution_price': 1,
+                                    'institution_value': 1})
+        self.plaid.holdings.append({'account_id': 'a-ira', 'security_id': 's-vti', 'quantity': 1, 'institution_price': nan,
+                                    'institution_value': 1})
+        self.plaid.holdings.append({'account_id': 'a-ira', 'security_id': 's-vti', 'quantity': 1, 'institution_price': 1,
+                                    'institution_value': 1, 'cost_basis': nan})
+        self.plaid.txns[0]['amount'] = nan
+        self.plaid.txns[1]['quantity'] = nan
+        self.plaid.txns.append({**self.plaid.txns[2], 'investment_transaction_id': 't4', 'fees': nan})
+        self.plaid.txns.append(None)
+        self.plaid.holdings.append('not a holding')
+        self.plaid.securities.append(7)
+        self.assertTrue(self.link()['sync']['ok'])
+        self.pages_load()
+        s = self.get('/api/summary')
+        self.assertEqual(s['net_worth'], 1500)                          # Checking and Card have no balance to count
+        self.assertEqual([(h['ticker'], h['value']) for h in s['top_holdings']], [('VTI', 1000)])
+        self.assertEqual(self.get('/api/activity')['total'], 1)
+        self.get('/api/accounts/1')
+
+    def test_sync_data_that_cannot_be_stored_is_a_failed_sync(self):
+        for change in (lambda p: p.accounts[0].update(name='IRA\x00'),
+                       lambda p: p.accounts[1]['balances'].update(current=1e20),
+                       lambda p: p.accounts.append(None),
+                       lambda p: p.accounts[0].pop('account_id'),
+                       lambda p: p.securities[0].update(close_price_as_of='not-a-date'),
+                       lambda p: p.holdings[0].update(quantity=1e20),
+                       lambda p: p.txns[0].update(amount=1e20),
+                       lambda p: p.txns[0].update(subtype='\x00'),
+                       lambda p: setattr(p, 'accounts', None)):
+            self.tearDown()
+            self.setUp()
+            change(self.plaid)
+            self.assertEqual(self.link()['sync'], {'ok': False, 'error': 'UNEXPECTED_DATA'})
+            item = self.get('/api/plaid/items')['items'][0]
+            self.assertEqual((item['status'], item['error_code'], item['accounts']), ('error', 'UNEXPECTED_DATA', 0))
+            self.post('/api/plaid/items/1/sync', status=502)
+            self.pages_load()
+            # Good data on the next sync clears it.
+            self.plaid.__init__()
+            self.assertTrue(self.post('/api/plaid/items/1/sync')['ok'])
+            self.assertEqual(self.get('/api/plaid/items')['items'][0]['status'], 'ok')
+
 
 if __name__ == '__main__':
     unittest.main()

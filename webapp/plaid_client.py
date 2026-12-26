@@ -4,6 +4,7 @@ Sync is off unless PLAID_CLIENT_ID, PLAID_SECRET and PLAID_TOKEN_KEY are all
 set. Access tokens are encrypted with PLAID_TOKEN_KEY (a Fernet key) before
 they reach the database. Nothing in this module logs tokens or secrets.
 """
+import math
 import os
 from datetime import date, timedelta
 
@@ -191,6 +192,14 @@ def asset_class(security):
             'loan': 'Bonds'}.get(kind, 'Other')
 
 
+def _num(value):
+    """A finite float, or ValueError: NaN and Infinity cannot be summed or shown."""
+    n = float(value)
+    if not math.isfinite(n):
+        raise ValueError('not a finite number')
+    return n
+
+
 def account_kind(account):
     """Liabilities (cards, loans) reduce net worth."""
     return 'liability' if (account.get('type') or '') in ('credit', 'loan') else 'asset'
@@ -202,7 +211,10 @@ def account_value(account):
     value = balances.get('current')
     if value is None:
         value = balances.get('available')
-    return None if value is None else round(float(value), 2)
+    try:
+        return None if value is None else round(_num(value), 2)
+    except (TypeError, ValueError):
+        return None
 
 
 def account_category(account):
@@ -228,16 +240,16 @@ def account_category(account):
 def holding_row(h):
     """One Plaid holding -> dict, or None to skip."""
     try:
-        quantity = float(h['quantity'])
-        value = round(float(h.get('institution_value') if h.get('institution_value') is not None
-                             else quantity * float(h['institution_price'])), 2)
+        quantity = _num(h['quantity'])
+        value = round(_num(h.get('institution_value') if h.get('institution_value') is not None
+                           else quantity * _num(h['institution_price'])), 2)
         price = h.get('institution_price')
         return {'account_id': str(h['account_id']), 'security_id': str(h['security_id']),
                 'quantity': quantity, 'value': value,
-                'price': None if price is None else float(price),
+                'price': None if price is None else _num(price),
                 'price_as_of': h.get('institution_price_as_of'),
-                'cost_basis': None if h.get('cost_basis') is None else round(float(h['cost_basis']), 2)}
-    except (KeyError, TypeError, ValueError):
+                'cost_basis': None if h.get('cost_basis') is None else round(_num(h['cost_basis']), 2)}
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
 
@@ -248,10 +260,10 @@ def security_row(s):
                 'ticker': (s.get('ticker_symbol') or None),
                 'name': name, 'type': (s.get('type') or 'other'),
                 'asset_class': asset_class(s),
-                'close_price': None if s.get('close_price') is None else float(s['close_price']),
+                'close_price': None if s.get('close_price') is None else _num(s['close_price']),
                 'close_price_as_of': s.get('close_price_as_of'),
                 'currency': s.get('iso_currency_code') or 'USD'}
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
 
@@ -263,9 +275,9 @@ def transaction_row(t):
                 'security_id': None if not t.get('security_id') else str(t['security_id']),
                 'day': day, 'name': str(t.get('name') or '').strip() or (t.get('type') or 'Transaction'),
                 'type': (t.get('type') or 'other').lower(), 'subtype': (t.get('subtype') or None),
-                'quantity': None if t.get('quantity') is None else float(t['quantity']),
-                'price': None if t.get('price') is None else float(t['price']),
-                'amount': round(float(t['amount']), 2),
-                'fees': None if t.get('fees') is None else round(float(t['fees']), 2)}
-    except (KeyError, TypeError, ValueError):
+                'quantity': None if t.get('quantity') is None else _num(t['quantity']),
+                'price': None if t.get('price') is None else _num(t['price']),
+                'amount': round(_num(t['amount']), 2),
+                'fees': None if t.get('fees') is None else round(_num(t['fees']), 2)}
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None

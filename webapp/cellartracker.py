@@ -23,6 +23,7 @@ USER_AGENT = 'networth/1 (personal net worth)'
 # A manual account whose notes have this line takes its value from CellarTracker.
 LINK_LINE = 'Value: CellarTracker'
 _LINK_RE = re.compile(r'^\s*value\s*:\s*cellartracker\s*$', re.I | re.M)
+MAX_VALUE = 1e12   # more than this is a broken export, and would not fit account_values
 
 
 class CellarTrackerError(Exception):
@@ -80,6 +81,13 @@ def cellar_value(text: str) -> dict:
     purchase price (or 0 without one). Raises when the text is not an
     Inventory export, which is what a wrong login returns.
     """
+    try:
+        return _cellar_value(text)
+    except csv.Error:
+        raise CellarTrackerError('unexpected export (not readable as CSV)') from None
+
+
+def _cellar_value(text):
     rows = csv.reader(io.StringIO(text))
     header = next(rows, None)
     names = [h.strip().lower() for h in header or []]
@@ -96,6 +104,8 @@ def cellar_value(text: str) -> dict:
             unvalued += 1
             val = _amount(cells[ip]) if ip is not None and ip < len(cells) else None
         total += max(val or 0.0, 0.0)
+    if not total < MAX_VALUE:
+        raise CellarTrackerError('unexpected export (the valuations add up to more than a cellar)')
     return {'bottles': bottles, 'value': round(total, 2), 'unvalued': unvalued}
 
 

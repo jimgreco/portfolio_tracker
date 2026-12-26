@@ -10,6 +10,7 @@ a local user and applies migrations on startup (never in production).
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -29,9 +30,11 @@ import psycopg2.extras
 import psycopg2.pool
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import cellartracker
 import history
@@ -99,6 +102,8 @@ MANUAL_CATEGORIES = ['Taxable', 'Retirement', 'Education & health', 'Cash', 'Rea
 CATEGORY_CLASS = {'Cash': 'Cash', 'Real estate': 'Real estate', 'Private': 'Private', 'Crypto': 'Crypto',
                   'Collectibles': 'Collectibles'}
 FLOW_SUBTYPES = {'deposit', 'withdrawal', 'contribution', 'transfer', 'distribution'}
+# A value dated before this is a mistyped year: history is kept per day from the first value.
+EARLIEST_DAY = date(1900, 1, 1)
 
 _signer = URLSafeTimedSerializer(SECRET_KEY)
 # Separate salts: a session cookie, an app sign-in code and an app token are
@@ -131,27 +136,31 @@ def clean(row):
 # ── Database ─────────────────────────────────────────────────────────────────────
 _pool = None
 _pool_lock = threading.Lock()
+POOL_SIZE = 8
+# The pool raises when every connection is out; a request waits for one instead.
+_pool_slots = threading.BoundedSemaphore(POOL_SIZE)
 
 
 def _get_pool():
     global _pool
     with _pool_lock:
         if _pool is None:
-            _pool = psycopg2.pool.ThreadedConnectionPool(1, 8, DATABASE_URL)
+            _pool = psycopg2.pool.ThreadedConnectionPool(1, POOL_SIZE, DATABASE_URL)
     return _pool
 
 
 @contextmanager
 def db():
-    conn = _get_pool().getconn()
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        _get_pool().putconn(conn)
+    with _pool_slots:
+        conn = _get_pool().getconn()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            _get_pool().putconn(conn)
 
 
 @contextmanager
@@ -173,6 +182,41 @@ def schema_ready():
 
 # ── App, middleware ──────────────────────────────────────────────────────────────
 app = FastAPI(title='Portfolio', version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+class Body(BaseModel):
+    """A request body: finite numbers, and text PostgreSQL can store."""
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    @field_validator('*')
+    @classmethod
+    def _storable_text(cls, v):
+        if isinstance(v, str):
+            if '\x00' in v:
+                raise ValueError('Text cannot contain a NUL character')
+            try:
+                v.encode()
+            except UnicodeEncodeError:
+                raise ValueError('Text is not valid Unicode') from None
+        return v
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError):
+    """The usual 422. It repeats the input, and a NaN or half a surrogate pair
+    there cannot be sent as JSON: those are left out."""
+    detail = jsonable_encoder(exc.errors())
+    try:
+        json.dumps(detail, allow_nan=False, ensure_ascii=False).encode()
+    except ValueError:
+        detail = [{k: e[k] for k in ('type', 'loc', 'msg') if k in e} for e in detail]
+    return JSONResponse({'detail': detail}, status_code=422)
+
+
+@app.exception_handler(psycopg2.DataError)
+async def unstorable_value(request: Request, exc: psycopg2.DataError):
+    """A number too large for its column, or the like. The transaction was rolled back."""
+    return JSONResponse({'detail': 'A value is out of range'}, status_code=422)
 
 
 @app.middleware('http')
@@ -325,7 +369,7 @@ def auth_logout():
     return resp
 
 
-class AppTokenBody(BaseModel):
+class AppTokenBody(Body):
     code: str = Field(min_length=20, max_length=1024)
     verifier: str = Field(min_length=43, max_length=128)
 
@@ -366,7 +410,9 @@ def snapshot_holdings(cur, account_id, day, value_source):
     """Write the account's whole position list and its total as of `day`."""
     cur.execute('DELETE FROM holding_values WHERE account_id = %s AND day = %s', (account_id, day))
     cur.execute("""INSERT INTO holding_values (account_id, security_id, day, quantity, value)
-                   SELECT account_id, security_id, %s, quantity, value FROM holdings WHERE account_id = %s""",
+                   SELECT account_id, security_id, %s, quantity, value FROM holdings WHERE account_id = %s
+                   ON CONFLICT (account_id, security_id, day) DO UPDATE
+                       SET quantity = EXCLUDED.quantity, value = EXCLUDED.value""",
                 (day, account_id))
     if value_source == 'holdings':
         cur.execute('SELECT COALESCE(SUM(value), 0) AS total, COUNT(*) AS n FROM holdings WHERE account_id = %s',
@@ -437,7 +483,19 @@ def _upsert_security(cur, s):
 
 
 def sync_item(item_db_id):
-    """Pull balances, holdings and investment transactions for one connection."""
+    """Pull balances, holdings and investment transactions for one connection.
+    Data that cannot be read or stored is a failed sync: nothing of it is kept."""
+    try:
+        return _sync_item(item_db_id)
+    except (psycopg2.DataError, psycopg2.IntegrityError, psycopg2.ProgrammingError,
+            AttributeError, KeyError, TypeError, ValueError):
+        with cursor() as cur:
+            cur.execute("""UPDATE plaid_items SET status = 'error', error_code = 'UNEXPECTED_DATA', last_attempt_at = NOW()
+                           WHERE id = %s""", (item_db_id,))
+        return {'ok': False, 'error': 'UNEXPECTED_DATA'}
+
+
+def _sync_item(item_db_id):
     with cursor() as cur:
         cur.execute('SELECT * FROM plaid_items WHERE id = %s', (item_db_id,))
         item = cur.fetchone()
@@ -718,7 +776,7 @@ def plaid_items(user: dict = Depends(current_user)):
         return {'enabled': plaid_client.enabled(), 'items': [clean(r) for r in cur.fetchall()]}
 
 
-class LinkBody(BaseModel):
+class LinkBody(Body):
     item_id: Optional[int] = None
 
 
@@ -735,7 +793,7 @@ def plaid_link_token(body: LinkBody, user: dict = Depends(current_user)):
         raise HTTPException(502, f'Plaid: {exc.message}')
 
 
-class ExchangeBody(BaseModel):
+class ExchangeBody(Body):
     public_token: str = Field(min_length=1, max_length=500)
     institution_name: str = Field(default='', max_length=200)
 
@@ -1110,7 +1168,7 @@ def flows(granularity: str = Query('monthly', pattern='^(weekly|monthly|annual)$
     if not days:
         return {'periods': []}
     deposits, income, opened = flow_maps(accounts, obs, txns, days)
-    totals = groups['Net worth']
+    totals = groups.get('Net worth', [0.0] * len(days))
     periods = history.flows_by_period(days, totals, deposits, granularity, opened)
     start = history.range_start(range, days[-1], days[0])
     start_key = history.period_key(start, granularity)
@@ -1260,7 +1318,8 @@ def weekly_summary(request: Request, week: str = ''):
         return JSONResponse({'error': 'not found'}, status_code=404)
     try:
         monday = date.fromisoformat(week) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', week) else None
-    except ValueError:
+        sunday = monday and monday + timedelta(days=6)
+    except (ValueError, OverflowError):
         monday = None
     if monday is None or monday.weekday() != 0:
         return JSONResponse({'error': 'week must be a Monday (YYYY-MM-DD)'}, status_code=400)
@@ -1273,7 +1332,7 @@ def weekly_summary(request: Request, week: str = ''):
         print(f'[weekly-summary] {type(e).__name__}')
         return JSONResponse({'error': 'internal'}, status_code=500)
     return {'version': 1, 'app': 'portfolio',
-            'week': {'start': monday.isoformat(), 'end': (monday + timedelta(days=6)).isoformat()},
+            'week': {'start': monday.isoformat(), 'end': sunday.isoformat()},
             'generatedAt': datetime.now(timezone.utc).isoformat(), 'data': data}
 
 
@@ -1323,7 +1382,7 @@ def home_values(request: Request):
     return {'asOf': today().isoformat(), 'maxMovePct': round(HOME_VALUE_MAX_MOVE * 100), 'homes': homes}
 
 
-class HomeValueBody(BaseModel):
+class HomeValueBody(Body):
     value: float = Field(gt=0, lt=1e9)
 
 
@@ -1435,7 +1494,7 @@ def _watch_accounts(cur, user_id):
             and WATCH_BRANDS.search(f"{a['name']}\n{a['notes'] or ''}")]
 
 
-class WatchValueBody(BaseModel):
+class WatchValueBody(Body):
     price: float = Field(gt=0, lt=1e8)
 
 
@@ -1469,12 +1528,12 @@ def watch_value_set(security_id: int, body: WatchValueBody, request: Request):
 def _vehicle_mileage(text, on):
     """`24000 on 2026-12-12, 10000 a year` (date and yearly miles optional) as
     the recorded reading and an estimate for `on`; None if no reading."""
-    m = re.match(r'\s*([\d,]+)\s*(?:mi(?:les)?)?\b', text or '', re.I)
+    m = re.match(r'\s*(\d[\d,]{0,11})\s*(?:mi(?:les)?)?\b', text or '', re.I)
     if not m:
         return None
     miles = int(m.group(1).replace(',', ''))
     d = re.search(r'\b(\d{4}-\d{2}-\d{2})\b', text)
-    y = re.search(r'([\d,]+)\s*(?:mi(?:les)?\s*)?(?:a|per|/)\s*(?:year|yr)\b', text, re.I)
+    y = re.search(r'\b(\d[\d,]{0,11})\s*(?:mi(?:les)?\s*)?(?:a|per|/)\s*(?:year|yr)\b', text, re.I)
     try:
         as_of = date.fromisoformat(d.group(1)) if d else None
     except ValueError:
@@ -1629,7 +1688,7 @@ def account_detail(account_id: int, user: dict = Depends(current_user)):
             'values': [clean(r) for r in reversed(values)][:400]}
 
 
-class AccountBody(BaseModel):
+class AccountBody(Body):
     name: str = Field(min_length=1, max_length=120)
     institution: str = Field(default='', max_length=120)
     category: str = 'Other'
@@ -1639,10 +1698,19 @@ class AccountBody(BaseModel):
     notes: str = Field(default='', max_length=2000)
 
 
+def _check_value_day(day):
+    if day > today():
+        raise HTTPException(422, 'That date is in the future')
+    if day < EARLIEST_DAY:
+        raise HTTPException(422, f'That date is before {EARLIEST_DAY.year}')
+
+
 @app.post('/api/accounts')
 def account_create(body: AccountBody, user: dict = Depends(current_user)):
     if body.category not in MANUAL_CATEGORIES:
         raise HTTPException(422, 'Unknown category')
+    if body.value is not None and body.value_day:
+        _check_value_day(body.value_day)
     with cursor() as cur:
         cur.execute("""INSERT INTO accounts (user_id, source, name, institution, type, kind, category, notes)
                        VALUES (%s, 'manual', %s, %s, 'manual', %s, %s, %s) RETURNING id""",
@@ -1653,7 +1721,7 @@ def account_create(body: AccountBody, user: dict = Depends(current_user)):
     return {'id': aid}
 
 
-class AccountPatch(BaseModel):
+class AccountPatch(Body):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     institution: Optional[str] = Field(default=None, max_length=120)
     category: Optional[str] = None
@@ -1673,6 +1741,9 @@ def account_update(account_id: int, body: AccountPatch, user: dict = Depends(cur
     with cursor() as cur:
         a = _own_account(cur, user['id'], account_id)
         fields = {k: v for k, v in body.model_dump(exclude_unset=True).items() if k not in ('reopen',)}
+        for k in ('name', 'institution', 'category', 'kind', 'included', 'notes'):
+            if k in fields and fields[k] is None:
+                raise HTTPException(422, f'{k} cannot be null')
         if a['source'] == 'plaid':
             fields.pop('institution', None)
             if a['plaid_account_id']:
@@ -1705,6 +1776,8 @@ def _check_tracking(cur, a, fields):
     ref = fields.get('track_ref_date', a['track_ref_date'])
     if ref and ref > today():
         raise HTTPException(422, 'The reference date is in the future')
+    if ref and ref < EARLIEST_DAY:
+        raise HTTPException(422, f'The reference date is before {EARLIEST_DAY.year}')
     cur.execute('SELECT COUNT(*) AS n FROM holdings WHERE account_id = %s', (a['id'],))
     if cur.fetchone()['n']:
         raise HTTPException(422, 'This account is valued by its holdings; remove them to track an index')
@@ -1742,7 +1815,7 @@ def account_delete(account_id: int, user: dict = Depends(current_user)):
     return {'ok': True}
 
 
-class CellarLinkBody(BaseModel):
+class CellarLinkBody(Body):
     linked: bool
 
 
@@ -1775,15 +1848,14 @@ def cellar_sync(account_id: int, user: dict = Depends(current_user)):
     return {'status': cellar_status()}
 
 
-class ValueBody(BaseModel):
+class ValueBody(Body):
     day: date
     value: float
 
 
 @app.post('/api/accounts/{account_id}/values')
 def value_set(account_id: int, body: ValueBody, user: dict = Depends(current_user)):
-    if body.day > today():
-        raise HTTPException(422, 'That date is in the future')
+    _check_value_day(body.day)
     with cursor() as cur:
         _own_account(cur, user['id'], account_id)
         cur.execute('SELECT source FROM account_values WHERE account_id = %s AND day = %s', (account_id, body.day))
@@ -1803,7 +1875,7 @@ def value_delete(account_id: int, day: date, user: dict = Depends(current_user))
     return {'ok': True}
 
 
-class HoldingBody(BaseModel):
+class HoldingBody(Body):
     name: str = Field(default='', max_length=200)
     ticker: Optional[str] = Field(default=None, max_length=20)
     brand: Optional[str] = Field(default=None, max_length=60)
@@ -1960,19 +2032,25 @@ def assets(user: dict = Depends(current_user)):
     return {'assets': rows, 'total': round(total, 2)}
 
 
+def _visible_security(cur, user_id, security_id):
+    """A security the user made, has held or has activity in; else a 404."""
+    cur.execute("""SELECT s.*, COALESCE(s.class_override, s.asset_class) AS effective_class FROM securities s
+                   WHERE s.id = %s AND (s.user_id = %s OR EXISTS (
+                       SELECT 1 FROM holding_values hv JOIN accounts a ON a.id = hv.account_id
+                       WHERE hv.security_id = s.id AND a.user_id = %s)
+                     OR EXISTS (SELECT 1 FROM investment_transactions t JOIN accounts a ON a.id = t.account_id
+                       WHERE t.security_id = s.id AND a.user_id = %s))""",
+                (security_id, user_id, user_id, user_id))
+    sec = cur.fetchone()
+    if not sec:
+        raise HTTPException(404, 'Asset not found')
+    return sec
+
+
 @app.get('/api/assets/{security_id}')
 def asset_detail(security_id: int, user: dict = Depends(current_user)):
     with cursor() as cur:
-        cur.execute("""SELECT s.*, COALESCE(s.class_override, s.asset_class) AS effective_class FROM securities s
-                       WHERE s.id = %s AND (s.user_id = %s OR EXISTS (
-                           SELECT 1 FROM holding_values hv JOIN accounts a ON a.id = hv.account_id
-                           WHERE hv.security_id = s.id AND a.user_id = %s)
-                         OR EXISTS (SELECT 1 FROM investment_transactions t JOIN accounts a ON a.id = t.account_id
-                           WHERE t.security_id = s.id AND a.user_id = %s))""",
-                    (security_id, user['id'], user['id'], user['id']))
-        sec = cur.fetchone()
-        if not sec:
-            raise HTTPException(404, 'Asset not found')
+        sec = _visible_security(cur, user['id'], security_id)
         cur.execute("""SELECT a.id AS account_id, a.name AS account, a.institution, h.quantity, h.price, h.value, h.cost_basis
                        FROM holdings h JOIN accounts a ON a.id = h.account_id
                        WHERE h.security_id = %s AND a.user_id = %s ORDER BY h.value DESC""", (security_id, user['id']))
@@ -2002,7 +2080,7 @@ def asset_detail(security_id: int, user: dict = Depends(current_user)):
                         'quantity': [round(q, 6) for q in qty]}}
 
 
-class SecurityPatch(BaseModel):
+class SecurityPatch(Body):
     asset_class: Optional[str] = None
 
 
@@ -2054,6 +2132,7 @@ def activity(account_id: Optional[int] = None, kind: Optional[str] = None, q: st
     if end:
         where.append('t.day <= %s')
         args.append(end)
+    q = q.replace('\x00', '')
     if q.strip():
         where.append('(t.name ILIKE %s OR s.ticker ILIKE %s OR s.name ILIKE %s)')
         args += [f'%{q.strip()}%'] * 3
@@ -2081,7 +2160,7 @@ def activity(account_id: Optional[int] = None, kind: Optional[str] = None, q: st
             'by_month': [{'month': m, **{k: round(v, 2) for k, v in by_month[m].items()}} for m in months]}
 
 
-class TxnBody(BaseModel):
+class TxnBody(Body):
     account_id: int
     day: date
     name: str = Field(min_length=1, max_length=200)
@@ -2097,6 +2176,8 @@ class TxnBody(BaseModel):
 def activity_add(body: TxnBody, user: dict = Depends(current_user)):
     with cursor() as cur:
         _own_account(cur, user['id'], body.account_id)
+        if body.security_id is not None:
+            _visible_security(cur, user['id'], body.security_id)
         cur.execute("""INSERT INTO investment_transactions (account_id, security_id, day, name, type, subtype, quantity,
                            price, amount, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'manual') RETURNING id""",
                     (body.account_id, body.security_id, body.day, body.name.strip(), body.type, body.subtype,
