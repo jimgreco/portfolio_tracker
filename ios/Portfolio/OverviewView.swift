@@ -21,6 +21,11 @@ struct OverviewView: View {
                 Card {
                     HistoryChart(title: "Net worth", points: chartPoints(summary), change: history.value?.change)
                     RangePicker(range: $range)
+                    if let prices = summary.prices {
+                        Text("Prices as of \(prices.label)")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 changes(summary)
                 tiles(summary)

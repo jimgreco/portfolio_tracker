@@ -18,7 +18,7 @@ import threading
 import time
 from collections import defaultdict
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from urllib.parse import urlencode
@@ -64,7 +64,7 @@ SESSION_MAX_AGE = 30 * 24 * 3600
 APP_TOKEN_MAX_AGE = 90 * 24 * 3600
 APP_CODE_MAX_AGE = 120
 APP_CALLBACK = 'com.jimgreco.portfolio:/signed-in'
-SYNC_HOURS = float(os.getenv('PLAID_SYNC_HOURS', '6'))
+SYNC_HOURS = float(os.getenv('PLAID_SYNC_HOURS', '1'))
 SCHEDULER_SECONDS = 600
 # Read-only weekly summary for the weekly-review routine (its own token, bound to
 # one user's email). Either unset: the route is a 404.
@@ -96,6 +96,18 @@ STALE_LINKED_DAYS = 3
 # close is older than this many days counts as stale like an untracked one.
 PRICE_REFRESH_HOURS = float(os.getenv('INDEX_PRICE_REFRESH_HOURS', '6'))
 STALE_PRICE_DAYS = 5
+# Live quotes: between syncs, linked stocks, ETFs and funds are repriced from the
+# market (share counts stay Plaid's). Fetched this often while the market is
+# open, and every QUOTE_IDLE_HOURS otherwise (fund prices arrive in the evening).
+LIVE_QUOTES = os.getenv('LIVE_QUOTES', 'true').lower() in ('true', '1', 'yes')
+QUOTE_MINUTES = max(1.0, float(os.getenv('QUOTE_MINUTES', '10')))
+QUOTE_IDLE_HOURS = 2
+QUOTE_TYPES = ['equity', 'etf', 'mutual fund']
+# A quote further than this from the price it replaces is taken for another
+# security with the same ticker and left out; the next sync's price stands.
+QUOTE_MAX_MOVE = 0.25
+# A synced price dated further back than this is not used to date the account's value.
+PRICE_DAY_MAX_AGE = 7
 
 MANUAL_CATEGORIES = ['Taxable', 'Retirement', 'Education & health', 'Cash', 'Real estate', 'Private',
                      'Crypto', 'Vehicles', 'Collectibles', 'Other', 'Loans', 'Credit cards']
@@ -248,6 +260,8 @@ def startup():
     if plaid_client.enabled():
         threading.Thread(target=_scheduler, daemon=True).start()
     threading.Thread(target=_price_scheduler, daemon=True).start()
+    if LIVE_QUOTES and plaid_client.enabled():
+        threading.Thread(target=_quote_scheduler, daemon=True).start()
 
 
 @app.get('/health')
@@ -495,13 +509,23 @@ def sync_item(item_db_id):
         return {'ok': False, 'error': 'UNEXPECTED_DATA'}
 
 
+def _price_day(value, today_):
+    """The day a synced price is from, or None when Plaid does not say or says
+    a day that cannot be right."""
+    try:
+        day = date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+    return day if today_ - timedelta(days=PRICE_DAY_MAX_AGE) <= day <= today_ else None
+
+
 def _sync_item(item_db_id):
     with cursor() as cur:
         cur.execute('SELECT * FROM plaid_items WHERE id = %s', (item_db_id,))
         item = cur.fetchone()
     if not item:
         return
-    day = today()
+    day = today_ = today()
     try:
         token = plaid_client.decrypt_token(item['access_token'])
         accounts, holdings, securities, investments = plaid_client.get_holdings(token)
@@ -521,7 +545,7 @@ def _sync_item(item_db_id):
                            WHERE id = %s""", (status, exc.code, item_db_id))
         return {'ok': False, 'error': exc.code}
 
-    with cursor() as cur:
+    with _values_lock, cursor() as cur:
         sec_ids = {}
         for s in securities + txn_secs:
             row = plaid_client.security_row(s)
@@ -546,10 +570,21 @@ def _sync_item(item_db_id):
         for h in holdings:
             row = plaid_client.holding_row(h)
             if row and row['account_id'] in acct_ids and row['security_id'] in sec_ids:
+                row['price_as_of'] = _price_day(row['price_as_of'], today_)
                 by_account[row['account_id']].append(row)
         for a in accounts:
             aid = acct_ids[a['account_id']]
             rows = by_account.get(a['account_id'], [])
+            # Plaid reads a brokerage about once a day, so the prices it returns
+            # are usually the last close: the value belongs to that day, not to
+            # the day of this sync. Never before a day already synced, so the
+            # latest value is always this one.
+            day = today_
+            if rows:
+                day = max((r['price_as_of'] for r in rows if r['price_as_of']), default=today_)
+                cur.execute("""SELECT MAX(day) AS day FROM account_values
+                               WHERE account_id = %s AND source = 'sync' AND day <= %s""", (aid, today_))
+                day = max(day, cur.fetchone()['day'] or day)
             if a.get('type') == 'investment' or rows:
                 cur.execute('DELETE FROM holdings WHERE account_id = %s', (aid,))
                 merged = {}
@@ -570,6 +605,13 @@ def _sync_item(item_db_id):
             value = plaid_client.account_value(a)
             if value is not None:
                 set_value(cur, aid, day, value, 'sync')
+                # Later days held only estimates from live quotes on the old
+                # positions; apply_quotes below writes them again from these.
+                cur.execute("""DELETE FROM account_values WHERE account_id = %s AND day > %s AND source = 'holdings'
+                               RETURNING day""", (aid, day))
+                stale = [r['day'] for r in cur.fetchall()]
+                if stale:
+                    cur.execute('DELETE FROM holding_values WHERE account_id = %s AND day = ANY(%s)', (aid, stale))
         for t in txns:
             row = plaid_client.transaction_row(t)
             if not row or row['account_id'] not in acct_ids:
@@ -586,10 +628,147 @@ def _sync_item(item_db_id):
                     quantity = EXCLUDED.quantity, price = EXCLUDED.price, amount = EXCLUDED.amount, fees = EXCLUDED.fees
                 """, row)
         refresh_manual_prices(cur, item['user_id'])
+        apply_quotes(cur)
         cur.execute("""UPDATE plaid_items SET status = 'ok', error_code = NULL, last_attempt_at = NOW(),
                            last_synced_at = NOW(), txns_synced_through = COALESCE(%s, txns_synced_through)
                        WHERE id = %s""", (window[1] if window else None, item_db_id))
     return {'ok': True, 'accounts': len(accounts), 'holdings': len(holdings), 'transactions': len(txns)}
+
+
+# ── Live quotes ──────────────────────────────────────────────────────────────────
+# {TICKER: (price, time)}: kept in memory only (one worker). After a restart the
+# stored values stand until the first pass, about a minute later.
+_quotes = {}
+_quote_refused = set()
+# Sync and the quote pass both rewrite holdings and the account value built from them.
+_values_lock = threading.Lock()
+
+
+def _quote_tickers(cur):
+    cur.execute("""SELECT DISTINCT upper(s.ticker) AS t
+                   FROM holdings h JOIN securities s ON s.id = h.security_id JOIN accounts a ON a.id = h.account_id
+                   WHERE a.source = 'plaid' AND a.closed_on IS NULL AND s.plaid_security_id IS NOT NULL
+                     AND s.ticker IS NOT NULL AND s.currency = 'USD' AND s.type = ANY(%s) AND h.quantity <> 0
+                   ORDER BY 1""", (QUOTE_TYPES,))
+    return [r['t'] for r in cur.fetchall() if prices.normalize(r['t'])]
+
+
+def refresh_quotes():
+    """Fetch a quote for every ticker held in a linked account, then reprice.
+    A ticker that fails keeps the quote it had. Returns the number fetched."""
+    with cursor() as cur:
+        tickers = _quote_tickers(cur)
+    fetched = 0
+    for t in tickers:
+        try:
+            price, at, currency = prices.fetch_quote(t)
+        except prices.PriceError as exc:
+            if str(exc) == 'HTTPStatusError':   # refused or rate limited: stop asking this pass
+                break
+            continue
+        if currency == 'USD':
+            _quotes[t] = (price, at)
+            fetched += 1
+        time.sleep(0.2)
+    for t in set(_quotes) - set(tickers):
+        del _quotes[t]
+    with _values_lock, cursor() as cur:
+        apply_quotes(cur)
+    return fetched
+
+
+def apply_quotes(cur):
+    """Reprice holdings from the quotes in memory and move each account's value
+    by the difference. Callers hold _values_lock.
+
+    A linked account's value is its last value plus what its repriced holdings
+    gained (so cash and anything unquoted stay as synced), written as an
+    estimate (`holdings`) on the quote's day; the next sync replaces it. A
+    manual holding follows a linked security with the same ticker, as before."""
+    quotes = dict(_quotes)
+    if not quotes:
+        return 0
+    cur.execute("""SELECT h.account_id, h.security_id, h.quantity, h.price, h.value, h.price_as_of,
+                          upper(s.ticker) AS t, a.source
+                   FROM holdings h JOIN securities s ON s.id = h.security_id JOIN accounts a ON a.id = h.account_id
+                   WHERE a.closed_on IS NULL AND s.currency = 'USD' AND upper(s.ticker) = ANY(%s)
+                     AND ((s.plaid_security_id IS NOT NULL AND s.type = ANY(%s))
+                          OR (s.plaid_security_id IS NULL AND s.brand IS NULL))
+                   ORDER BY h.account_id, h.security_id FOR UPDATE OF h""", (list(quotes), QUOTE_TYPES))
+    moved = {}
+    t_ = today()
+    for r in cur.fetchall():
+        price, at = quotes[r['t']]
+        day = at.astimezone(TZ).date()
+        old, quantity, value = num(r['price']), float(r['quantity']), float(r['value'])
+        if day > t_ or (r['price_as_of'] and day < r['price_as_of']) or not old or old <= 0 or not quantity:
+            continue
+        # Priced some other way than quantity x price (a bond, a contract): leave it.
+        if abs(value - quantity * old) > max(0.02, abs(value) * 0.01):
+            continue
+        if abs(price / old - 1) > QUOTE_MAX_MOVE:
+            if r['t'] not in _quote_refused:
+                _quote_refused.add(r['t'])
+                print(f'[quotes] {r["t"]}: quote is too far from the synced price; left out')
+            continue
+        if price == old and r['price_as_of'] == day:
+            continue
+        new = value if price == old else round(quantity * price, 2)
+        cur.execute("""UPDATE holdings SET price = %s, value = %s, price_as_of = %s, updated_at = NOW()
+                       WHERE account_id = %s AND security_id = %s""", (price, new, day, r['account_id'], r['security_id']))
+        if new != value:
+            m = moved.setdefault(r['account_id'], {'delta': 0.0, 'day': day, 'source': r['source']})
+            m['delta'] += new - value
+            m['day'] = max(m['day'], day)
+    for account_id, m in moved.items():
+        cur.execute('SELECT day, value FROM account_values WHERE account_id = %s ORDER BY day DESC LIMIT 1', (account_id,))
+        last = cur.fetchone()
+        day = max(m['day'], last['day']) if last else m['day']
+        if m['source'] == 'manual':
+            snapshot_holdings(cur, account_id, day, 'holdings')
+            continue
+        snapshot_holdings(cur, account_id, day, 'sync')
+        if last:
+            set_value(cur, account_id, day, round(float(last['value']) + m['delta'], 2), 'holdings')
+    return len(moved)
+
+
+def market_open(now):
+    """Whether US stocks may be trading (holidays are not known: a pass then finds nothing new)."""
+    return now.weekday() < 5 and dtime(9, 30) <= now.time() <= dtime(16, 15)
+
+
+def _quote_scheduler():
+    time.sleep(40)
+    last = None
+    while True:
+        try:
+            now = datetime.now(TZ)
+            due = last is None or now - last >= timedelta(hours=QUOTE_IDLE_HOURS) or (
+                market_open(now) and now - last >= timedelta(minutes=QUOTE_MINUTES - 0.5))
+            if due and schema_ready():
+                last = now
+                refresh_quotes()
+        except Exception as exc:  # never let the loop die
+            print(f'[quotes] scheduler error: {type(exc).__name__}')
+        time.sleep(60)
+
+
+def prices_as_of(cur, user_id, account_id=None):
+    """{'day', 'at'}: the day most of the linked holdings' value is priced at,
+    and the time of the latest quote that day when live quotes set it (else
+    None). None when no linked holding has a dated price."""
+    cur.execute("""SELECT h.price_as_of AS day, array_agg(DISTINCT upper(s.ticker)) AS tickers
+                   FROM holdings h JOIN securities s ON s.id = h.security_id JOIN accounts a ON a.id = h.account_id
+                   WHERE a.user_id = %s AND a.source = 'plaid' AND a.closed_on IS NULL AND h.price_as_of IS NOT NULL
+                     AND (a.id = %s OR (%s IS NULL AND a.included))
+                   GROUP BY h.price_as_of ORDER BY SUM(h.value) DESC, h.price_as_of DESC LIMIT 1""",
+                (user_id, account_id, account_id))
+    row = cur.fetchone()
+    if not row:
+        return None
+    times = [at for t, (_, at) in dict(_quotes).items() if t in set(row['tickers']) and at.astimezone(TZ).date() == row['day']]
+    return {'day': row['day'].isoformat(), 'at': max(times).astimezone(TZ).isoformat() if times else None}
 
 
 # ── CellarTracker ────────────────────────────────────────────────────────────────
@@ -1044,6 +1223,7 @@ def summary(user: dict = Depends(current_user)):
         cur.execute('SELECT id, institution_name, status, error_code FROM plaid_items WHERE user_id = %s AND status <> %s',
                     (user['id'], 'ok'))
         problems = [clean(r) for r in cur.fetchall()]
+        priced = prices_as_of(cur, user['id'])
     t = today()
     live = [a for a in accounts if not a['closed_on']]
     with_holdings = {a['id'] for a in live if a['holdings_count']}
@@ -1065,6 +1245,7 @@ def summary(user: dict = Depends(current_user)):
     liabilities = -groups.get('Liabilities', [0.0])[-1] if days else 0
     return {
         'as_of': t.isoformat(),
+        'prices': priced,
         'net_worth': round(totals[-1], 2) if totals else 0,
         'assets': round(assets, 2), 'liabilities': round(liabilities, 2),
         'invested': round(sum(p['value'] or 0 for p in positions), 2),
@@ -1660,6 +1841,7 @@ def account_detail(account_id: int, user: dict = Depends(current_user)):
         txns = [clean(r) for r in cur.fetchall()]
         snaps = load_snapshots(cur, [account_id]).get(account_id, {})
         obs = load_observations(cur, [account_id]).get(account_id, [])
+        priced = prices_as_of(cur, user['id'], account_id) if a['source'] == 'plaid' else None
         tracking = None
         if is_tracked({**a, 'value_day': values[-1]['day'] if values else None, 'holdings_count': len(holdings)}):
             tracking = tracking_summary(load_tracking(cur, {account_id: (a['track_ticker'], a['track_ref_date'], values[-1]['day'])})[account_id],
@@ -1682,7 +1864,7 @@ def account_detail(account_id: int, user: dict = Depends(current_user)):
     cellar = {'linkable': _cellar_linkable(a, user['email']) and not holdings, 'linked': linked,
               'status': cellar_status() if linked else None}
     return {'account': clean(a), 'holdings': holdings, 'transactions': txns, 'cellartracker': cellar,
-            'tracking': tracking,
+            'tracking': tracking, 'prices': priced,
             'history': {'days': [d.isoformat() for d in days], 'values': [round(v, 2) for v in series],
                         'by_class': dict(class_hist)},
             'values': [clean(r) for r in reversed(values)][:400]}

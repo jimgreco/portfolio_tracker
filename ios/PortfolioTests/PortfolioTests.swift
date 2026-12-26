@@ -129,6 +129,7 @@ final class ModelTests: XCTestCase {
         let summary: Summary = try Fixture.decode("summary")
         XCTAssertGreaterThan(summary.netWorth, 0)
         XCTAssertNotNil(summary.changes["1D"] ?? nil)
+        XCTAssertNotNil(Day.timestamp(summary.prices?.at))
         let history: NetWorthHistory = try Fixture.decode("networth")
         XCTAssertEqual(history.points.count, history.series.first?.values.count)
         let flows: Flows = try Fixture.decode("flows")
@@ -139,6 +140,7 @@ final class ModelTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(accounts.accounts.first(where: \.isLiability)).signedValue, 0)
         let account: AccountDetail = try Fixture.decode("account")
         XCTAssertFalse(account.holdings.isEmpty)
+        XCTAssertNil(account.prices)   // an older server, or a manual account
         let assets: AssetList = try Fixture.decode("assets")
         XCTAssertNotNil(assets.assets.first?.change1M)
         let asset: AssetDetail = try Fixture.decode("asset")

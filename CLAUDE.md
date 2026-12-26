@@ -40,8 +40,22 @@ deploy/             provision.sql and RUNBOOK.md for the host
 
 - `account_values(account_id, day, value)` is the history. Values carry
   forward between observations; an account counts 0 before its first value and
-  after `closed_on`. Liabilities count negative. Plaid syncs write today's
-  value; manual values can be added for any past day (backfill from statements).
+  after `closed_on`. Liabilities count negative. Manual values can be added
+  for any past day (backfill from statements).
+- A sync (hourly, `PLAID_SYNC_HOURS`) dates an account's value by the day its
+  holdings' prices are from (`institution_price_as_of`, usually the last close;
+  today when Plaid gives none or one over a week old), never before a day
+  already synced. Banks and cards are dated today.
+- Live quotes (`LIVE_QUOTES`, on by default): every `QUOTE_MINUTES` while the
+  market is open, `refresh_quotes` reads Yahoo's latest price for each stock,
+  ETF and fund ticker in a linked account and `apply_quotes` reprices those
+  holdings (and manual holdings with the same ticker). A linked account's
+  value moves by what its repriced holdings gained, written on the quote's day
+  with source `holdings`: an estimate that the next sync deletes and writes
+  again from Plaid's own figures. Quotes live in memory only. A quote older
+  than the holding's price, or over 25% from it, is left out. Sync and the
+  quote pass hold `_values_lock`. `prices` in `/api/summary` and
+  `/api/accounts/:id` says when the linked holdings were priced.
 - `holdings` is current positions; `holding_values` snapshots an account's
   whole position list on each sync or edit day. A position missing from a later
   snapshot was sold (0); positions are never carried forward one by one.

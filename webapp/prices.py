@@ -1,4 +1,5 @@
-"""Daily closes for index-tracking tickers. HTTP only, no database access here.
+"""Daily closes for index-tracking tickers, and the latest quote for a ticker.
+HTTP only, no database access here.
 
 Source: Yahoo Finance's public chart endpoint (no key or account). It gives
 dividend-adjusted closes, so a tracked account follows the ticker's total
@@ -80,3 +81,43 @@ def fetch_history(ticker, start, end=None):
     if not rows:
         raise PriceError('no data')
     return rows
+
+
+def yahoo_symbol(ticker):
+    """A brokerage ticker as Yahoo spells it: share classes use a dash (BRK.B -> BRK-B)."""
+    t = normalize(ticker)
+    return t.replace('.', '-') if t else None
+
+
+def parse_quote(payload):
+    """(price, time, currency) of the latest regular-session trade, from a chart response."""
+    result = ((payload or {}).get('chart') or {}).get('result') or []
+    if not result:
+        raise PriceError('no data')
+    meta = result[0].get('meta') or {}
+    try:
+        price = float(meta.get('regularMarketPrice'))
+        at = datetime.fromtimestamp(int(meta.get('regularMarketTime')), timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        raise PriceError('no data') from None
+    if not 0 < price < MAX_CLOSE:
+        raise PriceError('no data')
+    return round(price, 6), at, str(meta.get('currency') or '').upper()
+
+
+def fetch_quote(ticker):
+    """(price, time, currency) for `ticker`: the last trade while the market is
+    open, the close after it. Not dividend-adjusted. Raises PriceError."""
+    symbol = yahoo_symbol(ticker)
+    if not symbol:
+        raise PriceError('unknown ticker')
+    try:
+        payload = _get(URL.format(symbol), {'interval': '1d', 'range': '1d'})
+    except PriceError:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise PriceError(type(exc).__name__)
+    try:
+        return parse_quote(payload)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        raise PriceError('unexpected data') from None
