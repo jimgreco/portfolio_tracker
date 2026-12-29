@@ -7,8 +7,6 @@ counts as 0. Liabilities count negative.
 """
 from datetime import date, timedelta
 
-GRANULARITIES = ('daily', 'weekly', 'monthly', 'annual')
-
 
 def days_between(start, end):
     n = (end - start).days
@@ -151,15 +149,6 @@ def snapshot_series(snapshots, days):
             for k, v in current.items():
                 out[k][i] = float(v)
     return out
-
-
-def latest_snapshot(snapshots, d):
-    """The latest snapshot on or before d, or None."""
-    best = None
-    for day in snapshots:
-        if day <= d and (best is None or day > best):
-            best = day
-    return None if best is None else snapshots[best]
 
 
 def price_on(prices, d):
