@@ -16,7 +16,7 @@
   color-scheme: light;
   --page: #f3f5f9; --surface: #ffffff; --surface-2: #edf0f5; --hover: #f6f8fb;
   --ink: #131a29; --ink-2: #5a6478; --grid: #e6e9f0; --axis: #bcc4d2;
-  --border: #e0e4ec; --accent: #1f6fcf; --accent-soft: #e6effb;
+  --border: #e0e4ec; --accent: #1f6fcf;
   --up: #0b6e2c; --down: #c93033; --warn: #fbb315;
   --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
   --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --s-other: #97a0b0;
@@ -28,7 +28,7 @@
     color-scheme: dark;
     --page: #0b0f17; --surface: #141a26; --surface-2: #1f2735; --hover: #192130;
     --ink: #eceff5; --ink-2: #98a3b7; --grid: #232c3b; --axis: #3d4960;
-    --border: #212a39; --accent: #62a8f5; --accent-soft: #1b2c47;
+    --border: #212a39; --accent: #62a8f5;
     --up: #5bcb7c; --down: #f2797a;
     --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
     --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-other: #6c778b;
@@ -285,7 +285,6 @@ function delta(v, pct, money = true) {
 }
 // Cash in or out: a sign, and green only for money coming in.
 const cashFlow = v => `<span class="${v > 0 ? 'up' : ''}">${v > 0 ? '+' : ''}${fmtMoney(v)}</span>`;
-const pctNote = (v, base) => v != null && base ? `<div class="note">${fmtPct(v / Math.abs(base) * 100)}</div>` : '';
 // {day, at} from the API: the time of the latest market quote, or just the day.
 const fmtPriced = p => !p ? '' : '<span style="white-space:nowrap">prices as of ' + (p.at
   ? new Date(p.at).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})

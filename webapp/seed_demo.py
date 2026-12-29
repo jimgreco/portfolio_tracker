@@ -10,7 +10,7 @@ import math
 import os
 import random
 import sys
-from datetime import date, timedelta
+from datetime import timedelta
 
 if os.getenv('LOCAL_DEV', '').lower() not in ('true', '1', 'yes'):
     sys.exit('seed_demo.py only runs with LOCAL_DEV=true')
