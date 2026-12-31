@@ -11,7 +11,7 @@ Investment and net worth tracker. FastAPI + PostgreSQL + one static page
 webapp/
   app.py            API, auth, Plaid sync, scheduler (one uvicorn worker)
   plaid_client.py   Plaid HTTP calls and row mapping; no database access
-  prices.py         daily closes for index-tracking tickers; no database access
+  prices.py         daily closes for index-tracking tickers, latest quotes; no database access
   cellartracker.py  CellarTracker export: the wine cellar's value; no database access
   history.py        pure history math (carry-forward, resampling, flows)
   migrate.py        applies db/NNN_*.sql; never run by the server in production
