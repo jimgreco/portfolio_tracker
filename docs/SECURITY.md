@@ -14,7 +14,7 @@ Draft from `CLAUDE.md`. Jim owns the "accepted" list; correct it.
 
 - **Signed-in owner (Google):** full access, on the website or in the iPhone app. Every request checks the email against `ALLOWED_EMAILS`.
 - **Routines holding the weekly-summary token:** read `/api/weekly-summary`; write today's value for a home, watch or vehicle only when the matching `*_VALUES_WRITE=true` flag is set. Otherwise those routes are a 404.
-- **Third-party data:** Plaid responses, Yahoo closes and the CellarTracker export are inputs to arithmetic only.
+- **Third-party data:** Plaid responses, Yahoo closes and quotes, and the CellarTracker export are inputs to arithmetic only.
 
 ## Threats we defend against
 
