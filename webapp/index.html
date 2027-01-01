@@ -581,13 +581,13 @@ async function viewAccounts(main) {
   const st = state.accounts;
   const hidden = accounts.filter(a => !a.included).length;
   const shown = st.hidden ? accounts : accounts.filter(a => a.included);
-  const open = shown.filter(a => !a.closed_on), closed = shown.filter(a => a.closed_on);
+  const open = shown.filter(a => !a.closed_on).sort(acctOrder), closed = shown.filter(a => a.closed_on).sort(acctOrder);
   const groups = {};
   for (const a of open) (groups[a.category] ||= []).push(a);
-  const order = Object.keys(groups).sort((x, y) => sumOf(groups[y]) - sumOf(groups[x]));
+  const order = Object.keys(groups);
   const ranked = open.filter(a => a.included && a.current_value).sort((x, y) => signed(y) - signed(x));
   const row = a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'">
-      <td><div class="tick">${esc(a.name)} ${a.mask ? `<span class="muted small">••${esc(a.mask)}</span>` : ''} ${!a.included ? '<span class="pill">excluded</span>' : ''}
+      <td><div class="tick">${esc(acctLabel(a))} ${a.mask ? `<span class="muted small">••${esc(a.mask)}</span>` : ''} ${!a.included ? '<span class="pill">excluded</span>' : ''}
         ${a.item_status && a.item_status !== 'ok' ? '<span class="pill warn">reconnect</span>' : ''}</div>
         <div class="small muted">${esc(a.institution || 'Manual')}${a.source === 'manual' && a.institution ? ' · manual' : ''}${a.tracking?.value != null ? ` · follows ${esc(a.tracking.ticker)}<span class="wide"> since ${fmtDate(a.tracking.ref_day)}</span>` : a.value_day ? `<span class="wide"> · as of ${fmtDate(a.value_day)}</span>` : ''}</div></td>
       <td class="spark-cell">${spark(a.kind === 'liability' ? a.spark?.map(v => -v) : a.spark, isNarrow() ? 56 : 120)}</td>
@@ -603,21 +603,28 @@ async function viewAccounts(main) {
       <thead><tr><th>Account</th><th>90 days</th><th class="n">Value</th><th class="n wide">1 day</th><th class="n wide">30 days</th><th class="n wide">Unrealized</th></tr></thead>
       ${order.map(c => `<tbody><tr class="group"><td colspan="2">${esc(c)}</td><td class="n">${fmtMoney(sumOf(groups[c]))}</td><td colspan="3" class="wide"></td></tr>${groups[c].map(row).join('')}</tbody>`).join('')}
     </table></div>` : `<div class="empty">${accounts.length ? 'No open accounts to show.' : 'No accounts yet.'}</div>`}
-    ${ranked.length > 1 ? `<div class="card"><div class="card-head"><h2>Balances by account</h2></div>${barList(ranked.map(a => ({name: a.name, value: signed(a), color: a.kind === 'liability' ? 'var(--s2)' : 'var(--s1)'})))}</div>` : ''}
-    ${closed.length ? `<div class="card scroll"><h2>Closed</h2><table><tbody>${closed.map(a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'"><td>${esc(a.name)} <span class="muted small">${esc(a.institution)}</span></td><td class="n muted">closed ${fmtDate(a.closed_on)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
+    ${ranked.length > 1 ? `<div class="card"><div class="card-head"><h2>Balances by account</h2></div>${barList(ranked.map(a => ({name: acctLabel(a), value: signed(a), color: a.kind === 'liability' ? 'var(--s2)' : 'var(--s1)'})))}</div>` : ''}
+    ${closed.length ? `<div class="card scroll"><h2>Closed</h2><table><tbody>${closed.map(a => `<tr class="click" onclick="location.hash='#/accounts/${a.id}'"><td>${esc(acctLabel(a))} <span class="muted small">${esc(a.institution)}</span></td><td class="n muted">closed ${fmtDate(a.closed_on)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
   $('#add-acct').onclick = () => accountDialog();
   if (hidden) $('#toggle-hidden').onclick = () => { st.hidden = !st.hidden; route(); };
 }
 const signed = a => (a.kind === 'liability' ? -1 : 1) * (a.current_value || 0);
+// "<owner> <custodian> <name>"; either of the first two may be blank.
+const acctLabel = a => [a.owner, a.custodian, a.name].filter(Boolean).join(' ');
+const byText = (x, y) => (x || '').localeCompare(y || '', undefined, {sensitivity: 'base', numeric: true});
+// By type, then owner, then custodian, then name.
+const acctOrder = (x, y) => byText(x.category, y.category) || byText(x.owner, y.owner) || byText(x.custodian, y.custodian) || byText(x.name, y.name);
 const sumOf = list => list.reduce((s, a) => s + signed(a), 0);
 
 function dialog(html, onSubmit) {
   const d = document.createElement('dialog');
-  d.innerHTML = `<form method="dialog" class="form">${html}<div class="actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Save</button></div></form>`;
+  d.innerHTML = `<form method="dialog" class="form">${html}<div class="actions"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary" value="ok">Save</button></div></form>`;
   $('#dialogs').appendChild(d);
   const form = d.querySelector('form');
+  // Save is the form's only submit button, so Enter in a field saves (Cancel used
+  // to be the first one, and Enter pressed it).
+  d.querySelector('[data-cancel]').onclick = () => d.close();
   form.addEventListener('submit', async e => {
-    if (e.submitter?.value !== 'ok') return;
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     try { await onSubmit(data); d.close(); route(); } catch (err) { toast(err.message); }
@@ -632,6 +639,10 @@ function accountDialog(acct = null) {
   const cats = ME.categories;
   dialog(`<h2>${acct ? 'Edit account' : 'Add a manual account'}</h2>
     <label>Name<input name="name" required maxlength="120" value="${esc(acct?.name || '')}"></label>
+    <div class="row">
+      <label>Owner<input name="owner" maxlength="120" value="${esc(acct?.owner || '')}" placeholder="optional"></label>
+      <label>Custodian<input name="custodian" maxlength="120" value="${esc(acct?.custodian || '')}" placeholder="optional"></label>
+    </div>
     ${!acct || acct.source === 'manual' ? `<label>Institution<input name="institution" maxlength="120" value="${esc(acct?.institution || '')}" placeholder="optional"></label>` : ''}
     <div class="row">
       <label>Type<select name="category">${cats.map(c => `<option ${c === (acct?.category || 'Taxable') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
@@ -647,12 +658,12 @@ function accountDialog(acct = null) {
     <label>Notes<textarea name="notes" rows="2" maxlength="2000">${esc(acct?.notes || '')}</textarea></label>`,
   async f => {
     if (acct) {
-      const body = {name: f.name, category: f.category, kind: f.kind, notes: f.notes, included: f.included === 'on'};
+      const body = {name: f.name, owner: f.owner, custodian: f.custodian, category: f.category, kind: f.kind, notes: f.notes, included: f.included === 'on'};
       if (f.institution !== undefined) body.institution = f.institution;
       if (f.track_ticker !== undefined) { body.track_ticker = f.track_ticker.trim(); body.track_ref_date = f.track_ref_date || null; }
       await api(`/api/accounts/${acct.id}`, {method: 'PATCH', body});
     } else {
-      const r = await api('/api/accounts', {method: 'POST', body: {name: f.name, institution: f.institution, category: f.category,
+      const r = await api('/api/accounts', {method: 'POST', body: {name: f.name, owner: f.owner, custodian: f.custodian, institution: f.institution, category: f.category,
         kind: f.kind, notes: f.notes, value: numOrNull(f.value), value_day: f.value_day || null}});
       location.hash = `#/accounts/${r.id}`;
     }
@@ -681,7 +692,7 @@ async function viewAccount(main, id) {
   const moved = vals.length ? (vals[vals.length - 1] - vals[0]) * sign : null;
   const classes = Object.keys(h.by_class).sort((x, y) => CLASS_ORDER.indexOf(x) - CLASS_ORDER.indexOf(y));
   main.innerHTML = `<div class="stack">
-    <div class="page-head"><div><a class="back" href="#/accounts">← Accounts</a><h1>${esc(a.name)} ${a.mask ? `<span class="muted">••${esc(a.mask)}</span>` : ''}</h1>
+    <div class="page-head"><div><a class="back" href="#/accounts">← Accounts</a><h1>${esc(acctLabel(a))} ${a.mask ? `<span class="muted">••${esc(a.mask)}</span>` : ''}</h1>
       <div class="sub">${esc(a.institution || 'Manual')} · ${esc(a.category)} · ${a.kind}${a.closed_on ? ` · closed ${fmtDate(a.closed_on)}` : ''}${!a.included ? ' · excluded from net worth' : ''}</div></div>
       <button class="btn" id="edit-acct">Edit</button>
       ${manual && !ct.linked ? '<button class="btn" id="add-holding">+ Holding</button>' : ''}
@@ -875,7 +886,7 @@ async function viewActivity(main) {
     <div class="page-head"><div><h1>Activity</h1><div class="sub">${d.total} transactions</div></div>
       <button class="btn" id="add-txn">+ Manual entry</button></div>
     <div class="toolbar">
-      <select id="f-acct"><option value="">All accounts</option>${accounts.map(a => `<option value="${a.id}" ${String(a.id) === String(st.account_id) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+      <select id="f-acct"><option value="">All accounts</option>${accounts.sort(acctOrder).map(a => `<option value="${a.id}" ${String(a.id) === String(st.account_id) ? 'selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select>
       <select id="f-kind"><option value="">All types</option>${d.buckets.map(b => `<option ${b === st.kind ? 'selected' : ''}>${b}</option>`).join('')}</select>
       <input id="f-q" placeholder="Search ticker or description" value="${esc(st.q)}">
     </div>
@@ -889,7 +900,7 @@ async function viewActivity(main) {
   $('#f-kind').onchange = e => { st.kind = e.target.value; route(); };
   let timer; $('#f-q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { st.q = e.target.value; route(); }, 350); };
   $('#add-txn').onclick = () => dialog(`<h2>Add an activity entry</h2>
-    <label>Account<select name="account_id">${accounts.filter(a => !a.closed_on).map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
+    <label>Account<select name="account_id">${accounts.filter(a => !a.closed_on).map(a => `<option value="${a.id}">${esc(acctLabel(a))}</option>`).join('')}</select></label>
     <div class="row"><label>Date<input type="date" name="day" required value="${ME.today}" max="${ME.today}"></label>
     <label>Type<select name="kind"><option value="deposit">Deposit</option><option value="withdrawal">Withdrawal</option><option value="dividend">Dividend</option>
       <option value="interest">Interest</option><option value="buy">Buy</option><option value="sell">Sell</option><option value="fee">Fee</option></select></label></div>

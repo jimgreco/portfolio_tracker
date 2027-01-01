@@ -74,6 +74,11 @@ deploy/             provision.sql and RUNBOOK.md for the host
   neither); the monthly watch routine reprices it per watch through
   `record_manual_price`, with `price_source = 'watch-market'`.
 - Disconnecting an institution keeps its accounts, closed as of yesterday.
+- An account has free-text `owner` and `custodian` (both may be blank, any
+  source). Where an account is named on the page or in the app it reads
+  "<owner> <custodian> <name>" (`acctLabel`, `Account.label`), and account
+  lists are ordered by type, owner, custodian, name (`acctOrder`,
+  `Account.inOrder`).
 - Index tracking: a manual account valued directly (no holdings) may set
   `track_ticker` and `track_ref_date` (NULL: its latest value's day; a newer
   recorded value clears it). From the latest recorded value's day on,

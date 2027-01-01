@@ -45,7 +45,7 @@ struct AccountDetailView: View {
                 values(detail)
             }
         }
-        .navigationTitle(detail.value?.account.name ?? "Account")
+        .navigationTitle(detail.value?.account.label ?? "Account")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if let detail = detail.value { ToolbarItem(placement: .topBarTrailing) { menu(detail) } } }
         .sheet(item: $sheet) { sheet in

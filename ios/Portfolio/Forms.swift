@@ -69,6 +69,8 @@ struct AccountForm: View {
     @State private var me = Query<Me>()
     @State private var name = ""
     @State private var institution = ""
+    @State private var owner = ""
+    @State private var custodian = ""
     @State private var category = "Taxable"
     @State private var kind = "asset"
     @State private var value = ""
@@ -84,6 +86,8 @@ struct AccountForm: View {
         guard let account else { return }
         _name = State(initialValue: account.name)
         _institution = State(initialValue: account.institution)
+        _owner = State(initialValue: account.owner ?? "")
+        _custodian = State(initialValue: account.custodian ?? "")
         _category = State(initialValue: account.category)
         _kind = State(initialValue: account.kind)
         _notes = State(initialValue: account.notes)
@@ -103,6 +107,8 @@ struct AccountForm: View {
                   canSave: name.nilIfBlank != nil && NumberField.isValid(value), save: save) {
             Section {
                 TextField("Name", text: $name)
+                TextField("Owner (optional)", text: $owner)
+                TextField("Custodian (optional)", text: $custodian)
                 if account?.isManual != false { TextField("Institution (optional)", text: $institution) }
                 Picker("Type", selection: $category) { ForEach(categories, id: \.self) { Text($0) } }
                 Picker("Counts as", selection: $kind) {
@@ -138,7 +144,7 @@ struct AccountForm: View {
     }
 
     private func save() async throws {
-        var body: [String: Any?] = ["name": name.trimmed, "category": category, "kind": kind, "notes": notes]
+        var body: [String: Any?] = ["name": name.trimmed, "owner": owner.trimmed, "custodian": custodian.trimmed, "category": category, "kind": kind, "notes": notes]
         if let account {
             body["included"] = included
             if account.isManual {
@@ -308,7 +314,7 @@ struct TransactionForm: View {
         FormSheet(title: "New Entry", canSave: accountId != nil && name.nilIfBlank != nil && Format.number(amount) != nil, save: save) {
             Picker("Account", selection: $accountId) {
                 Text("Choose").tag(Int?.none)
-                ForEach(accounts.filter { $0.closedOn == nil }) { Text($0.name).tag(Int?.some($0.id)) }
+                ForEach(accounts.filter { $0.closedOn == nil }.sorted(by: Account.inOrder)) { Text($0.label).tag(Int?.some($0.id)) }
             }
             Picker("Type", selection: $kind) { ForEach(Kind.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
             DatePicker("Date", selection: $day, in: ...Date(), displayedComponents: .date)

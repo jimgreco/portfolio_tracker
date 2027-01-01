@@ -59,7 +59,7 @@ struct ActivityView: View {
                         }
                         Picker("Account", selection: $accountId) {
                             Text("All accounts").tag(Int?.none)
-                            ForEach(accounts.value?.accounts ?? []) { Text($0.name).tag(Int?.some($0.id)) }
+                            ForEach((accounts.value?.accounts ?? []).sorted(by: Account.inOrder)) { Text($0.label).tag(Int?.some($0.id)) }
                         }
                         .pickerStyle(.menu)
                     }

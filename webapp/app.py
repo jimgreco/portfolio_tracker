@@ -1873,6 +1873,8 @@ def account_detail(account_id: int, user: dict = Depends(current_user)):
 class AccountBody(Body):
     name: str = Field(min_length=1, max_length=120)
     institution: str = Field(default='', max_length=120)
+    owner: str = Field(default='', max_length=120)
+    custodian: str = Field(default='', max_length=120)
     category: str = 'Other'
     kind: str = Field(default='asset', pattern='^(asset|liability)$')
     value: Optional[float] = None
@@ -1894,9 +1896,10 @@ def account_create(body: AccountBody, user: dict = Depends(current_user)):
     if body.value is not None and body.value_day:
         _check_value_day(body.value_day)
     with cursor() as cur:
-        cur.execute("""INSERT INTO accounts (user_id, source, name, institution, type, kind, category, notes)
-                       VALUES (%s, 'manual', %s, %s, 'manual', %s, %s, %s) RETURNING id""",
-                    (user['id'], body.name.strip(), body.institution.strip(), body.kind, body.category, body.notes))
+        cur.execute("""INSERT INTO accounts (user_id, source, name, institution, owner, custodian, type, kind, category, notes)
+                       VALUES (%s, 'manual', %s, %s, %s, %s, 'manual', %s, %s, %s) RETURNING id""",
+                    (user['id'], body.name.strip(), body.institution.strip(), body.owner.strip(), body.custodian.strip(),
+                     body.kind, body.category, body.notes))
         aid = cur.fetchone()['id']
         if body.value is not None:
             set_value(cur, aid, body.value_day or today(), round(body.value, 2), 'manual')
@@ -1906,6 +1909,8 @@ def account_create(body: AccountBody, user: dict = Depends(current_user)):
 class AccountPatch(Body):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     institution: Optional[str] = Field(default=None, max_length=120)
+    owner: Optional[str] = Field(default=None, max_length=120)          # free text, '' for none
+    custodian: Optional[str] = Field(default=None, max_length=120)
     category: Optional[str] = None
     kind: Optional[str] = Field(default=None, pattern='^(asset|liability)$')
     included: Optional[bool] = None
@@ -1923,9 +1928,12 @@ def account_update(account_id: int, body: AccountPatch, user: dict = Depends(cur
     with cursor() as cur:
         a = _own_account(cur, user['id'], account_id)
         fields = {k: v for k, v in body.model_dump(exclude_unset=True).items() if k not in ('reopen',)}
-        for k in ('name', 'institution', 'category', 'kind', 'included', 'notes'):
+        for k in ('name', 'institution', 'owner', 'custodian', 'category', 'kind', 'included', 'notes'):
             if k in fields and fields[k] is None:
                 raise HTTPException(422, f'{k} cannot be null')
+        for k in ('owner', 'custodian'):
+            if k in fields:
+                fields[k] = fields[k].strip()
         if a['source'] == 'plaid':
             fields.pop('institution', None)
             if a['plaid_account_id']:
