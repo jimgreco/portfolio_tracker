@@ -151,6 +151,23 @@ final class ModelTests: XCTestCase {
         XCTAssertNotNil(Day.timestamp(connections.items.first?.lastSyncedAt))
     }
 
+    func testAccountsAreNamedAndOrderedByTypeOwnerCustodianName() throws {
+        // Older servers send neither field.
+        let old: AccountList = try Fixture.decode("accounts")
+        XCTAssertEqual(old.accounts.first?.label, old.accounts.first?.name)
+        func account(_ id: Int, _ category: String, _ owner: String, _ custodian: String, _ name: String) -> String {
+            #"{"id":\#(id),"source":"manual","name":"\#(name)","institution":"","kind":"asset","category":"\#(category)","#
+                + #""owner":"\#(owner)","custodian":"\#(custodian)","included":true,"notes":""}"#
+        }
+        let rows = [account(1, "Taxable", "Jim", "Schwab", "Brokerage"), account(2, "Retirement", "Pat", "Fidelity", "IRA"),
+                    account(3, "Retirement", "jim", "Vanguard", "401k"), account(4, "Retirement", "Jim", "Fidelity", "Roth"),
+                    account(5, "Retirement", "", "", "Old plan"), account(6, "Retirement", "Jim", "Fidelity", "IRA")]
+        let list = try API.decoder.decode(AccountList.self, from: Data("{\"accounts\":[\(rows.joined(separator: ","))]}".utf8))
+        XCTAssertEqual(list.accounts.sorted(by: Account.inOrder).map(\.id), [5, 6, 4, 3, 2, 1])
+        XCTAssertEqual(list.accounts[0].label, "Jim Schwab Brokerage")
+        XCTAssertEqual(list.accounts[4].label, "Old plan")
+    }
+
     func testEmptyHistoryDecodes() throws {
         let empty = try API.decoder.decode(NetWorthHistory.self, from: Data(#"{"points":[],"series":[],"flows":[]}"#.utf8))
         XCTAssertNil(empty.change)

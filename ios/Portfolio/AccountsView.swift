@@ -14,7 +14,7 @@ struct AccountsView: View {
         Loaded(query: accounts, retry: load) { list in
             let shown = showingHidden ? list.accounts : list.accounts.filter(\.included)
             let open = shown.filter { $0.closedOn == nil }
-            let closed = shown.filter { $0.closedOn != nil }
+            let closed = shown.filter { $0.closedOn != nil }.sorted(by: Account.inOrder)
             if list.accounts.isEmpty {
                 ContentUnavailableView {
                     Label("No accounts", systemImage: "building.columns")
@@ -51,7 +51,7 @@ struct AccountsView: View {
                                 ForEach(closed) { account in
                                     NavigationLink(value: Route.account(account.id)) {
                                         VStack(alignment: .leading) {
-                                            Text(account.name)
+                                            Text(account.label)
                                             Text("Closed \(Day.label(account.closedOn))").font(.footnote).foregroundStyle(.secondary)
                                         }
                                     }
@@ -94,8 +94,8 @@ struct AccountsView: View {
 
     private func categories(_ accounts: [Account]) -> [(name: String, accounts: [Account])] {
         Dictionary(grouping: accounts, by: \.category)
-            .map { (name: $0.key, accounts: $0.value.sorted { $0.signedValue > $1.signedValue }) }
-            .sorted { total($0.accounts) > total($1.accounts) }
+            .map { (name: $0.key, accounts: $0.value.sorted(by: Account.inOrder)) }
+            .sorted { $0.name.compare($1.name, options: [.caseInsensitive, .diacriticInsensitive, .numeric]) == .orderedAscending }
     }
 }
 
@@ -121,7 +121,7 @@ struct AccountRow: View {
     var body: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(account.name).lineLimit(1).minimumScaleFactor(0.85)
+                Text(account.label).lineLimit(1).minimumScaleFactor(0.85)
                 Text(account.included ? detail : "Not in net worth · \(detail)")
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }

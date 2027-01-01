@@ -1022,6 +1022,21 @@ class Api(unittest.TestCase):
         self.post(f'/api/accounts/{aid}', {'name': name}, method='PATCH')
         self.assertEqual(self.get(f'/api/accounts/{aid}')['account']['name'], name)
 
+    def test_owner_and_custodian_are_free_text_and_blank_by_default(self):
+        aid = self.post('/api/accounts', {'name': 'IRA', 'category': 'Retirement'})['id']
+        a = self.get(f'/api/accounts/{aid}')['account']
+        self.assertEqual((a['owner'], a['custodian']), ('', ''))
+        self.post(f'/api/accounts/{aid}', {'owner': ' Jim ', 'custodian': 'Fidelity'}, method='PATCH')
+        a = next(x for x in self.get('/api/accounts')['accounts'] if x['id'] == aid)
+        self.assertEqual((a['owner'], a['custodian'], a['name']), ('Jim', 'Fidelity', 'IRA'))
+        self.post(f'/api/accounts/{aid}', {'owner': ''}, method='PATCH')
+        self.assertEqual(self.get(f'/api/accounts/{aid}')['account']['owner'], '')
+        self.post(f'/api/accounts/{aid}', {'custodian': None}, status=422, method='PATCH')
+        self.post(f'/api/accounts/{aid}', {'owner': 'x' * 121}, status=422, method='PATCH')
+        bid = self.post('/api/accounts', {'name': '401k', 'owner': 'Pat', 'custodian': ' Vanguard '})['id']
+        b = self.get(f'/api/accounts/{bid}')['account']
+        self.assertEqual((b['owner'], b['custodian']), ('Pat', 'Vanguard'))
+
     def test_null_for_a_required_account_field_is_refused(self):
         aid = self.post('/api/accounts', {'name': 'Cash', 'value': 100})['id']
         for field in ('name', 'institution', 'category', 'kind', 'included', 'notes'):

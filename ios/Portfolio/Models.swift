@@ -96,6 +96,8 @@ struct Tracking: Decodable {
 struct Account: Decodable, Identifiable {
     let id: Int
     let source, name, institution, kind, category: String
+    /// Free text, blank when not set; missing from servers older than the fields.
+    let owner, custodian: String?
     let mask, subtype: String?
     let included: Bool
     let closedOn: String?
@@ -115,6 +117,17 @@ struct Account: Decodable, Identifiable {
     /// What it adds to net worth: liabilities count negative.
     var signedValue: Double { sign * (currentValue ?? 0) }
     var institutionName: String { institution.isEmpty ? "Manual" : institution }
+    /// "<owner> <custodian> <name>"; either of the first two may be blank.
+    var label: String { [owner ?? "", custodian ?? "", name].filter { !$0.isEmpty }.joined(separator: " ") }
+
+    /// By type, then owner, then custodian, then name, as on the web page.
+    static func inOrder(_ a: Account, _ b: Account) -> Bool {
+        for (x, y) in [(a.category, b.category), (a.owner ?? "", b.owner ?? ""), (a.custodian ?? "", b.custodian ?? ""), (a.name, b.name)] {
+            let order = x.compare(y, options: [.caseInsensitive, .diacriticInsensitive, .numeric])
+            if order != .orderedSame { return order == .orderedAscending }
+        }
+        return a.id < b.id
+    }
 }
 
 struct AccountList: Decodable { let accounts: [Account] }
