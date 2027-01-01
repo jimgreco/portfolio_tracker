@@ -1037,6 +1037,12 @@ class Api(unittest.TestCase):
         b = self.get(f'/api/accounts/{bid}')['account']
         self.assertEqual((b['owner'], b['custodian']), ('Pat', 'Vanguard'))
 
+    def test_taxes_is_an_account_type(self):
+        self.assertIn('Taxes', self.get('/api/me')['categories'])
+        aid = self.post('/api/accounts', {'name': 'Estimated tax due', 'category': 'Taxes', 'kind': 'liability', 'value': 4000})['id']
+        self.assertEqual(self.get(f'/api/accounts/{aid}')['account']['category'], 'Taxes')
+        self.post('/api/accounts', {'name': 'x', 'category': 'Nope'}, status=422)
+
     def test_null_for_a_required_account_field_is_refused(self):
         aid = self.post('/api/accounts', {'name': 'Cash', 'value': 100})['id']
         for field in ('name', 'institution', 'category', 'kind', 'included', 'notes'):

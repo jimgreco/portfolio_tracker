@@ -110,7 +110,7 @@ QUOTE_MAX_MOVE = 0.25
 PRICE_DAY_MAX_AGE = 7
 
 MANUAL_CATEGORIES = ['Taxable', 'Retirement', 'Education & health', 'Cash', 'Real estate', 'Private',
-                     'Crypto', 'Vehicles', 'Collectibles', 'Other', 'Loans', 'Credit cards']
+                     'Crypto', 'Vehicles', 'Collectibles', 'Other', 'Loans', 'Credit cards', 'Taxes']
 CATEGORY_CLASS = {'Cash': 'Cash', 'Real estate': 'Real estate', 'Private': 'Private', 'Crypto': 'Crypto',
                   'Collectibles': 'Collectibles'}
 FLOW_SUBTYPES = {'deposit', 'withdrawal', 'contribution', 'transfer', 'distribution'}
@@ -1662,7 +1662,7 @@ WATCH_BRANDS = re.compile(
     r'\b(rolex|cartier|omega|tudor|patek|audemars|vacheron|jaeger|lange|breitling|panerai|iwc|tag heuer|'
     r'heuer|grand seiko|seiko|hublot|longines|zenith|blancpain|breguet|chopard|bulgari|bvlgari|tissot|'
     r'oris|hermes|herm\u00e8s|piaget|richard mille|ulysse nardin|girard|glash\u00fctte|nomos|bell & ross)\b', re.I)
-NOT_WATCH_CATEGORIES = {'Real estate', 'Vehicles', 'Cash', 'Loans', 'Credit cards', 'Retirement', 'Taxable',
+NOT_WATCH_CATEGORIES = {'Real estate', 'Vehicles', 'Cash', 'Loans', 'Credit cards', 'Taxes', 'Retirement', 'Taxable',
                         'Education & health', 'Crypto'}
 
 
